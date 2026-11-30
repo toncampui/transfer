@@ -27,6 +27,7 @@ interface ShareFile {
   id: string;
   name: string;
   size: number;
+  storageName?: string;
 }
 
 interface UploadClientMetadata {
@@ -49,6 +50,12 @@ interface UploadMetadata {
 interface ShareManifest {
   folderName: string;
   createdAt: number;
+  files: ShareFile[];
+  token?: string;
+}
+
+interface CreatedUploadArchive {
+  directory: string;
   files: ShareFile[];
 }
 
@@ -185,46 +192,51 @@ async function createUploadArchive(
   clientMetadata: UploadClientMetadata,
   minimumFreeBytes: number,
   getAvailableBytes: () => Promise<number>
-): Promise<string> {
+): Promise<CreatedUploadArchive> {
   const requiredBytes = files.reduce((total, file) => total + file.size, 0);
   if (await getAvailableBytes() - requiredBytes < minimumFreeBytes) {
     throw new HttpError(507, "Not enough free storage space to archive this upload.");
   }
 
-  const archiveName = `${archiveTimestamp(createdAt)}_${sanitizedArchiveFolderName(folderName)}`;
-  let archiveDirectory = path.join(storageDirectory, archiveName);
-  try {
-    await mkdir(archiveDirectory);
-  } catch (error) {
-    if (!hasErrorCode(error, "EEXIST")) throw error;
-    archiveDirectory = path.join(storageDirectory, `${archiveName}_${token}`);
-    await mkdir(archiveDirectory);
+  let archiveDirectory: string;
+  for (let collisionOffset = 0; ; collisionOffset += 1) {
+    const timestamp = createdAt + collisionOffset * 1000;
+    archiveDirectory = path.join(
+      storageDirectory,
+      `${archiveTimestamp(timestamp)}_${sanitizedArchiveFolderName(folderName)}`
+    );
+    try {
+      await mkdir(archiveDirectory);
+      break;
+    } catch (error) {
+      if (!hasErrorCode(error, "EEXIST")) throw error;
+    }
   }
 
   try {
-    const usedNames = new Set<string>(["info.txt"]);
-    const archivedFiles = files.map((file) => ({
+    const usedNames = new Set<string>(["info.txt", "manifest.json"]);
+    const archivedFiles = files.map((file): ShareFile & { storageName: string } => ({
       ...file,
-      archivedName: uniqueArchiveFileName(file.name, usedNames)
+      storageName: uniqueArchiveFileName(file.name, usedNames)
     }));
     const copyResults = await Promise.allSettled(archivedFiles.map(async (file) => {
-  const sourcePath = path.join(sourceFilesDirectory, `${file.id}.part`);
-  const targetPath = path.join(archiveDirectory, file.archivedName);
-  try {
-    await link(sourcePath, targetPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "EXDEV") {
-      await copyFile(sourcePath, targetPath);
-    } else {
-      throw error;
-    }
-  }
-}));
+      const sourcePath = path.join(sourceFilesDirectory, `${file.id}.part`);
+      const targetPath = path.join(archiveDirectory, file.storageName);
+      try {
+        await link(sourcePath, targetPath);
+      } catch (error) {
+        if (hasErrorCode(error, "EXDEV")) {
+          await copyFile(sourcePath, targetPath);
+        } else {
+          throw error;
+        }
+      }
+    }));
     const failedCopy = copyResults.find((result) => result.status === "rejected");
     if (failedCopy?.status === "rejected") throw failedCopy.reason;
 
     const fileLines = archivedFiles.map((file) =>
-      `- ${file.name} (${file.size} bytes)${file.archivedName === file.name ? "" : ` [desat com ${file.archivedName}]`}`
+      `- ${file.name} (${file.size} bytes)${file.storageName === file.name ? "" : ` [desat com ${file.storageName}]`}`
     );
     const info = [
       `Carpeta: ${folderName}`,
@@ -241,7 +253,7 @@ async function createUploadArchive(
       ...fileLines
     ].join("\n");
     await writeFile(path.join(archiveDirectory, "info.txt"), `${info}\n`, { mode: 0o600 });
-    return archiveDirectory;
+    return { directory: archiveDirectory, files: archivedFiles };
   } catch (error) {
     await rm(archiveDirectory, { recursive: true, force: true });
     throw error;
@@ -584,7 +596,9 @@ function isShareFile(value: unknown): value is ShareFile {
     typeof value.name === "string" &&
     typeof value.size === "number" &&
     Number.isSafeInteger(value.size) &&
-    value.size >= 0;
+    value.size >= 0 &&
+    (!("storageName" in value) ||
+      typeof value.storageName === "string" && sanitizedFileName(value.storageName) === value.storageName);
 }
 
 function isShareManifest(value: unknown): value is ShareManifest {
@@ -593,7 +607,8 @@ function isShareManifest(value: unknown): value is ShareManifest {
     typeof value.createdAt === "number" &&
     Number.isFinite(value.createdAt) &&
     Array.isArray(value.files) &&
-    value.files.every(isShareFile);
+    value.files.every(isShareFile) &&
+    (!("token" in value) || isShareToken(value.token));
 }
 
 function parseUploadMetadata(serialized: string): UploadMetadata {
@@ -624,6 +639,37 @@ async function resolveShareManifest(
       if (!hasErrorCode(error, "ENOENT")) throw error;
     }
   }
+
+  let entries;
+  try {
+    entries = await readdir(storageDirectory, { withFileTypes: true });
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Folder not found.");
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === "shares" || entry.name.startsWith(".")) continue;
+    const shareDirectory = path.join(storageDirectory, entry.name);
+    let info: string;
+    try {
+      info = await readFile(path.join(shareDirectory, "info.txt"), "utf8");
+    } catch (error) {
+      if (hasErrorCode(error, "ENOENT")) continue;
+      throw error;
+    }
+    if (!info.split(/\r?\n/).some((line) => line === `Token: ${token}`)) continue;
+
+    try {
+      const manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
+      if (manifest.token && manifest.token !== token) {
+        throw new Error("Stored share token does not match the archive metadata.");
+      }
+      return { shareDirectory, manifest };
+    } catch (error) {
+      if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Folder not found.");
+      throw error;
+    }
+  }
   throw new HttpError(404, "Folder not found.");
 }
 
@@ -641,6 +687,12 @@ async function resolveShareFile(
   const file = manifest.files.find((entry) => entry.id === fileId);
   if (!file) throw new HttpError(404, "File not found.");
   return { shareDirectory, file };
+}
+
+function getShareFilePath(shareDirectory: string, file: ShareFile): string {
+  return file.storageName
+    ? path.join(shareDirectory, file.storageName)
+    : path.join(shareDirectory, "files", `${file.id}.part`);
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -957,12 +1009,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       if (files.length === 0) throw new HttpError(400, "At least one file is required.");
 
       const createdAt = Date.now();
-      const manifest: ShareManifest = {
-        folderName,
-        createdAt,
-        files
-      };
-      const archiveDirectory = await withDiskWriteLock(() => createUploadArchive(
+      const archive = await withDiskWriteLock(() => createUploadArchive(
         storageDirectory,
         filesDirectory,
         folderName,
@@ -974,10 +1021,16 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         getAvailableBytes
       ));
       try {
-        await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
-        await rename(uploadDirectory, path.join(storageDirectory, token));
+        const manifest: ShareManifest = {
+          folderName,
+          createdAt,
+          files: archive.files,
+          token
+        };
+        await writeJsonAtomically(path.join(archive.directory, "manifest.json"), manifest);
+        await rm(uploadDirectory, { recursive: true });
       } catch (error) {
-        await rm(archiveDirectory, { recursive: true, force: true });
+        await rm(archive.directory, { recursive: true, force: true });
         throw error;
       }
       const shareUrl = `${shareBaseUrl}/${token}`;
@@ -1166,32 +1219,30 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         }
 
         const shareToken = isShortShareToken(metadata.token) ? metadata.token : randomHex(8);
-        const shareDirectory = path.join(storageDirectory, shareToken);
         const createdAt = Date.now();
-        const manifest = {
-          folderName: metadata.folderName,
-          createdAt,
-          files: metadata.files.map(({ id, name, size }) => ({ id, name, size }))
-        };
         const clientMetadata = metadata.clientMetadata ?? getUploadClientMetadata(request);
-        const archiveDirectory = await createUploadArchive(
+        const archive = await createUploadArchive(
           storageDirectory,
           path.join(uploadDirectory, "files"),
           metadata.folderName,
           createdAt,
           shareToken,
-          manifest.files,
+          metadata.files.map(({ id, name, size }) => ({ id, name, size })),
           clientMetadata,
           minimumFreeBytes,
           getAvailableBytes
         );
+        const manifest: ShareManifest = {
+          folderName: metadata.folderName,
+          createdAt,
+          files: archive.files,
+          token: shareToken
+        };
         try {
-          delete metadata.clientMetadata;
-          await writeJsonAtomically(metadataPath, metadata);
-          await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
-          await rename(uploadDirectory, shareDirectory);
+          await writeJsonAtomically(path.join(archive.directory, "manifest.json"), manifest);
+          await rm(uploadDirectory, { recursive: true });
         } catch (error) {
-          await rm(archiveDirectory, { recursive: true, force: true });
+          await rm(archive.directory, { recursive: true, force: true });
           throw error;
         }
         completedShareUrl = `${shareBaseUrl}/${shareToken}`;
@@ -1252,7 +1303,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       response.set("X-Content-Type-Options", "nosniff");
       response.set("Content-Disposition", "inline");
       response.type(mediaType.contentType);
-      response.sendFile(path.join(shareDirectory, "files", `${file.id}.part`), (error) => {
+      response.sendFile(getShareFilePath(shareDirectory, file), (error) => {
         if (error && !response.headersSent) next(error);
       });
     } catch (error) {
@@ -1273,7 +1324,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       );
       response.set("Cache-Control", "private, max-age=3600");
       response.set("X-Content-Type-Options", "nosniff");
-      response.download(path.join(shareDirectory, "files", `${file.id}.part`), file.name, (error) => {
+      response.download(getShareFilePath(shareDirectory, file), file.name, (error) => {
         if (error && !response.headersSent) next(error);
       });
     } catch (error) {

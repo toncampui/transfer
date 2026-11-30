@@ -104,9 +104,14 @@ test("accepts multipart files and returns a downloadable share link", async () =
     );
     assert.equal(archiveEntries.length, 1);
     const archiveDirectory = path.join(storageDirectory, archiveEntries[0].name);
-    assert.deepEqual((await readdir(archiveDirectory)).sort(), ["empty.bin", "info.txt", "notes.txt"]);
+    assert.deepEqual(
+      (await readdir(archiveDirectory)).sort(),
+      ["empty.bin", "info.txt", "manifest.json", "notes.txt"]
+    );
     assert.equal(await readFile(path.join(archiveDirectory, "notes.txt"), "utf8"), "data");
     assert.equal((await readFile(path.join(archiveDirectory, "empty.bin"))).byteLength, 0);
+    await assert.rejects(readdir(path.join(storageDirectory, token)), { code: "ENOENT" });
+    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
     const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
     assert.match(info, new RegExp(`Token: ${token}`));
     assert.match(info, /Data: \d{4}-\d{2}-\d{2}T/);
@@ -119,8 +124,8 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.match(info, /- empty\.bin \(0 bytes\)/);
     await assert.rejects(readdir(path.join(storageDirectory, "shares")), { code: "ENOENT" });
     assert.deepEqual(
-      (await readdir(path.join(storageDirectory, token))).sort(),
-      ["files", "manifest.json", "upload.json"]
+      (await readdir(archiveDirectory)).sort(),
+      ["empty.bin", "info.txt", "manifest.json", "notes.txt"]
     );
 
     const sharePage = await fetch(`${baseUrl}/${token}`);
@@ -175,11 +180,12 @@ test("accepts multipart files and returns a downloadable share link", async () =
   });
 });
 
-test("preserves duplicate uploads named info.txt beside the generated metadata file", async () => {
+test("preserves files named after generated archive metadata", async () => {
   await withApi({}, async (baseUrl, storageDirectory) => {
     const formData = new FormData();
     formData.append("files", new Blob(["first"]), "info.txt");
     formData.append("files", new Blob(["second"]), "info.txt");
+    formData.append("files", new Blob(["data"]), "manifest.json");
 
     const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
     assert.equal(response.status, 201);
@@ -194,6 +200,8 @@ test("preserves duplicate uploads named info.txt beside the generated metadata f
     assert.match(info, new RegExp(`Token: ${token}`));
     assert.equal(await readFile(path.join(archiveDirectory, "info (2).txt"), "utf8"), "first");
     assert.equal(await readFile(path.join(archiveDirectory, "info (3).txt"), "utf8"), "second");
+    assert.equal(await readFile(path.join(archiveDirectory, "manifest (2).json"), "utf8"), "data");
+    assert.equal(JSON.parse(await readFile(path.join(archiveDirectory, "manifest.json"), "utf8")).token, token);
   });
 });
 
@@ -359,18 +367,24 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(notifications[0].folderName, "<Summer & friends>");
     assert.equal(notifications[0].files.length, 2);
     await assert.rejects(readdir(path.join(storageDirectory, "shares")), { code: "ENOENT" });
-    const completedMetadata = JSON.parse(await readFile(
-      path.join(storageDirectory, new URL(shareUrl).pathname.slice(1), "upload.json"),
-      "utf8"
-    ));
-    assert.equal("clientMetadata" in completedMetadata, false);
-
     const token = new URL(shareUrl).pathname.slice(1);
     const archiveEntries = (await readdir(storageDirectory, { withFileTypes: true })).filter((entry) =>
-      entry.isDirectory() && /^\d{8}_\d{6}_Summer_friends/.test(entry.name)
+      entry.isDirectory() && /^\d{8}_\d{6}_Summer_friends$/.test(entry.name)
     );
     assert.equal(archiveEntries.length, 1);
     const archiveDirectory = path.join(storageDirectory, archiveEntries[0].name);
+    assert.deepEqual(
+      (await readdir(archiveDirectory)).sort(),
+      ["<unsafe>.txt", "empty.bin", "info.txt", "manifest.json"]
+    );
+    assert.equal(
+      (await readdir(storageDirectory)).some((name) => name === token),
+      false
+    );
+    await assert.rejects(
+      readdir(path.join(storageDirectory, ".incoming", plan.uploadId)),
+      { code: "ENOENT" }
+    );
     assert.equal(await readFile(path.join(archiveDirectory, "<unsafe>.txt"), "utf8"), "abcdef");
     assert.equal(await readFile(path.join(archiveDirectory, "empty.bin"), "utf8"), "");
     const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
