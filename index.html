@@ -1514,7 +1514,12 @@
         if (event.target === transferDialog) transferDialog.close();
       });
       transferDialog.addEventListener("close", () => {
+        const clearUploadedFiles = dialogDetails?.state === "success";
         dialogDetails = null;
+        if (!clearUploadedFiles) return;
+        selectedFiles.clear();
+        setStatus(null);
+        renderFiles();
       });
 
       setLanguage("ca");
