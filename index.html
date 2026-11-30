@@ -1125,7 +1125,7 @@
           dialogFailureTitle: "No hem pogut confirmar l'enviament",
           dialogFailureCaution: "Comprova si la carpeta ja s'ha creat abans de tornar-ho a provar, per evitar duplicats.",
           dialogSuccessKicker: "ENVIAMENT COMPLETAT",
-          dialogSuccessTitle: "La carpeta ja està disponible",
+          dialogSuccessTitle: "Arxius enviats",
           dialogSuccessMessage: "S'han pujat {count}. Comparteix aquest enllaç perquè els puguin descarregar.",
           dialogFolder: "Carpeta: {name}",
           dialogLinkLabel: "Enllaç de la carpeta",
@@ -1166,7 +1166,7 @@
           dialogFailureTitle: "No se pudo confirmar el envío",
           dialogFailureCaution: "Comprueba si la carpeta ya se ha creado antes de volver a intentarlo para evitar duplicados.",
           dialogSuccessKicker: "ENVÍO COMPLETADO",
-          dialogSuccessTitle: "La carpeta ya está disponible",
+          dialogSuccessTitle: "Archivos enviados",
           dialogSuccessMessage: "Se han subido {count}. Comparte este enlace para que puedan descargarlos.",
           dialogFolder: "Carpeta: {name}",
           dialogLinkLabel: "Enlace de la carpeta",
@@ -1207,7 +1207,7 @@
           dialogFailureTitle: "We couldn't confirm the transfer",
           dialogFailureCaution: "Check whether the folder was created before trying again to avoid duplicate uploads.",
           dialogSuccessKicker: "TRANSFER COMPLETE",
-          dialogSuccessTitle: "Your folder is ready",
+          dialogSuccessTitle: "Files sent",
           dialogSuccessMessage: "{count} uploaded. Share this link so others can download the files.",
           dialogFolder: "Folder: {name}",
           dialogLinkLabel: "Folder link",
@@ -1373,6 +1373,8 @@
           const shareUrl = new URL(completed.shareUrl);
 
           setStatus(null);
+          selectedFiles.clear();
+          renderFiles();
           dialogDetails = { state: "success", name: folderName, count: files.length, shareUrl: shareUrl.href };
           renderDialog();
           transferDialog.showModal();
@@ -1514,12 +1516,7 @@
         if (event.target === transferDialog) transferDialog.close();
       });
       transferDialog.addEventListener("close", () => {
-        const clearUploadedFiles = dialogDetails?.state === "success";
         dialogDetails = null;
-        if (!clearUploadedFiles) return;
-        selectedFiles.clear();
-        setStatus(null);
-        renderFiles();
       });
 
       setLanguage("ca");
