@@ -281,7 +281,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       .header-actions { display: flex; align-items: center; gap: 24px; }
       .language-switch { display: flex; align-items: center; gap: 5px; }
       .language-button { padding: 4px 3px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: #aaa6b0; font-family: inherit; font-size: 11px; font-weight: 750; letter-spacing: .5px; text-decoration: none; transition: color 150ms ease, border-color 150ms ease; }
-      .language-button:hover, .language-button[aria-current="true"] { border-bottom-color: #863ecc; color: #b278e4; }
+      .language-button:hover, .language-button[aria-current="page"] { border-bottom-color: #863ecc; color: #b278e4; }
       .language-button:focus-visible { outline: 2px solid #c99af1; outline-offset: 3px; }
       .private-label { display: inline-flex; align-items: center; gap: 9px; color: #aaa6b0; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
       .private-label svg { width: 15px; color: #a35ee2; }
@@ -327,9 +327,9 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       <a class="brand" href="https://tonicamacho.pro/" aria-label="TONICAMACHO.PRO">TONICAMACHO<span>.PRO</span></a>
       <div class="header-actions">
         <nav class="language-switch" aria-label="${escapeHtml(labels.languageLabel)}">
-          <a class="language-button" href="?lang=ca" aria-label="Català" ${language === "ca" ? 'aria-current="true"' : ""}>CA</a>
-          <a class="language-button" href="?lang=es" aria-label="Español" ${language === "es" ? 'aria-current="true"' : ""}>ES</a>
-          <a class="language-button" href="?lang=en" aria-label="English" ${language === "en" ? 'aria-current="true"' : ""}>EN</a>
+          <a class="language-button" href="?lang=ca" aria-label="Català" ${language === "ca" ? 'aria-current="page"' : ""}>CA</a>
+          <a class="language-button" href="?lang=es" aria-label="Español" ${language === "es" ? 'aria-current="page"' : ""}>ES</a>
+          <a class="language-button" href="?lang=en" aria-label="English" ${language === "en" ? 'aria-current="page"' : ""}>EN</a>
         </nav>
         <span class="private-label">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>

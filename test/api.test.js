@@ -103,7 +103,7 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.match(catalanHtml, /Transferència privada/);
     assert.match(catalanHtml, /2 arxius/);
     assert.match(catalanHtml, /2 fitxers preparats per descarregar/);
-    assert.match(catalanHtml, />CA<\/a>/);
+    assert.match(catalanHtml, /<a class="language-button" href="\?lang=ca" aria-label="Català" aria-current="page">CA<\/a>/);
     assert.match(catalanHtml, /<nav class="language-switch"[^>]*>[\s\S]*?<a class="language-button"[^>]*>CA<\/a>/);
     assert.match(catalanHtml, /<div class="header-actions">[\s\S]*?<nav class="language-switch"/);
     assert.match(catalanHtml, /<\/nav>\s*<span class="private-label">/);
@@ -122,6 +122,7 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.match(spanishHtml, /OTROS ARCHIVOS/);
     assert.match(spanishHtml, /Descargar/);
     assert.match(spanishHtml, /Transferencia privada/);
+    assert.match(spanishHtml, /<a class="language-button" href="\?lang=es" aria-label="Español" aria-current="page">ES<\/a>/);
     assert.match(spanishHtml, /&lt;Summer &amp; friends&gt;/);
     assert.match(spanishHtml, /notes\.txt/);
     assert.match(spanishHtml, /empty\.bin/);
@@ -152,10 +153,12 @@ test("renders a client-style gallery and previews only supported media", async (
     const sharePage = await fetch(`${baseUrl}/${token}`);
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
+    assert.match(html, /<html lang="en">/);
     assert.match(html, /FILE DELIVERY/);
     assert.match(html, /PHOTOS/);
     assert.match(html, /VIDEOS/);
     assert.match(html, /OTHER FILES/);
+    assert.match(html, /<a class="language-button" href="\?lang=en" aria-label="English" aria-current="page">EN<\/a>/);
     assert.match(html, /preview\.jpg/);
     assert.match(html, /clip\.mp4/);
     assert.match(html, /notes\.html/);
