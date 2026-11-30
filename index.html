@@ -1329,7 +1329,8 @@
           linkCopied: "Enllaç copiat.",
           copyManual: "No s'ha pogut copiar. Selecciona l'enllaç i copia'l manualment.",
           dialogClose: "Tanca",
-          uploading: "Enviant arxius…",
+          uploading: "Enviant arxius… {percent}%",
+          finalizing: "Arxius pujats. Preparant l'enllaç…",
           uploadFailed: "El servidor no ha confirmat l'enviament.",
           storageFull: "No hi ha prou espai lliure a la Raspberry per continuar.",
           apiUnavailable: "No s'ha pogut obtenir resposta de l'API de la Raspberry.",
@@ -1370,7 +1371,8 @@
           linkCopied: "Enlace copiado.",
           copyManual: "No se pudo copiar. Selecciona el enlace y cópialo manualmente.",
           dialogClose: "Cerrar",
-          uploading: "Enviando archivos…",
+          uploading: "Enviando archivos… {percent}%",
+          finalizing: "Archivos subidos. Preparando el enlace…",
           uploadFailed: "El servidor no ha confirmado el envío.",
           storageFull: "No hay suficiente espacio libre en la Raspberry para continuar.",
           apiUnavailable: "No se pudo obtener respuesta de la API de la Raspberry.",
@@ -1411,7 +1413,8 @@
           linkCopied: "Link copied.",
           copyManual: "Couldn't copy. Select the link and copy it manually.",
           dialogClose: "Close",
-          uploading: "Sending files…",
+          uploading: "Sending files… {percent}%",
+          finalizing: "Files uploaded. Preparing your link…",
           uploadFailed: "The server didn't confirm the transfer.",
           storageFull: "There isn't enough free space on the Raspberry Pi to continue.",
           apiUnavailable: "No response could be confirmed from the Raspberry Pi API.",
@@ -1432,8 +1435,9 @@
       }
 
       function renderStatus() {
-        status.classList.toggle("is-uploading", statusState?.key === "uploading");
-        status.setAttribute("aria-busy", String(statusState?.key === "uploading"));
+        const isTransferring = statusState?.key === "uploading" || statusState?.key === "finalizing";
+        status.classList.toggle("is-uploading", isTransferring);
+        status.setAttribute("aria-busy", String(isTransferring));
         if (!statusState) {
           status.textContent = "";
           return;
@@ -1451,7 +1455,11 @@
           return;
         }
         if (statusState.key === "uploading") {
-          status.textContent = text.uploading;
+          status.textContent = text.uploading.replace("{percent}", statusState.params.percent);
+          return;
+        }
+        if (statusState.key === "finalizing") {
+          status.textContent = text.finalizing;
           return;
         }
         if (statusState.key === "storageFull") {
@@ -1558,8 +1566,10 @@
         continueButton.disabled = true;
 
         try {
-          setStatus("uploading");
-          const completed = await pujarArxius(files, folderName);
+          setStatus("uploading", { percent: 0 });
+          const completed = await pujarArxius(files, folderName, fetch, (progress) => {
+            setStatus(progress.phase, { percent: progress.percentage });
+          });
           const shareUrl = new URL(completed.shareUrl);
 
           setStatus(null);
