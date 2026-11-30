@@ -101,6 +101,12 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.match(catalanHtml, /ALTRES FITXERS/);
     assert.match(catalanHtml, /Descarregar/);
     assert.match(catalanHtml, /Transferència privada/);
+    assert.match(catalanHtml, /2 arxius/);
+    assert.match(catalanHtml, /2 fitxers preparats per descarregar/);
+    assert.match(catalanHtml, />CA<\/a>/);
+    assert.match(catalanHtml, /<nav class="language-switch"[^>]*>[\s\S]*?<a class="language-button"[^>]*>CA<\/a>/);
+    assert.match(catalanHtml, /<div class="header-actions">[\s\S]*?<nav class="language-switch"/);
+    assert.match(catalanHtml, /<\/nav>\s*<span class="private-label">/);
     assert.match(catalanHtml, /&lt;Summer &amp; friends&gt;/);
     assert.match(catalanHtml, /notes\.txt/);
     assert.match(catalanHtml, /empty\.bin/);

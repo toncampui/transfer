@@ -170,7 +170,8 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       files: "arxius",
       download: "Descarregar",
       delivered: "LLIURAMENT COMPLET",
-      ready: "fitxers preparats per descarregar",
+      readyOne: "fitxer preparat per descarregar",
+      readyMany: "fitxers preparats per descarregar",
       notice: "Qualsevol persona amb aquest enllaç pot accedir als fitxers."
     },
     es: {
@@ -185,7 +186,8 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       files: "archivos",
       download: "Descargar",
       delivered: "ENTREGA COMPLETADA",
-      ready: "archivos listos para descargar",
+      readyOne: "archivo listo para descargar",
+      readyMany: "archivos listos para descargar",
       notice: "Cualquier persona con este enlace puede acceder a los archivos."
     },
     en: {
@@ -200,7 +202,8 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       files: "files",
       download: "Download",
       delivered: "DELIVERY COMPLETE",
-      ready: "files ready to download",
+      readyOne: "file ready to download",
+      readyMany: "files ready to download",
       notice: "Anyone with this link can access these files."
     }
   }[language];
@@ -261,7 +264,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="robots" content="noindex, nofollow">
-    <meta name="description" content="${escapeHtml(labels.ready)}">
+    <meta name="description" content="${escapeHtml(labels.readyMany)}">
     <title>${escapeHtml(manifest.folderName)} · ${labels.title}</title>
     <style>
       * { box-sizing: border-box; }
@@ -275,10 +278,10 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       .site-header { display: flex; align-items: center; justify-content: space-between; min-height: 92px; border-bottom: 1px solid rgba(255,255,255,.08); }
       .brand { color: #fff; font-size: 19px; font-weight: 850; letter-spacing: -1px; text-decoration: none; }
       .brand span { color: #a35ee2; }
-      .header-actions { display: flex; align-items: center; gap: 22px; }
-      .language-switch { display: flex; align-items: center; gap: 4px; }
-      .language-button { padding: 4px 3px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: #77727f; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-decoration: none; }
-      .language-button:hover, .language-button[aria-current="true"] { border-bottom-color: #863ecc; color: #c99af1; }
+      .header-actions { display: flex; align-items: center; gap: 24px; }
+      .language-switch { display: flex; align-items: center; gap: 5px; }
+      .language-button { padding: 4px 3px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: #aaa6b0; font-family: inherit; font-size: 11px; font-weight: 750; letter-spacing: .5px; text-decoration: none; transition: color 150ms ease, border-color 150ms ease; }
+      .language-button:hover, .language-button[aria-current="true"] { border-bottom-color: #863ecc; color: #b278e4; }
       .language-button:focus-visible { outline: 2px solid #c99af1; outline-offset: 3px; }
       .private-label { display: inline-flex; align-items: center; gap: 9px; color: #aaa6b0; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
       .private-label svg { width: 15px; color: #a35ee2; }
@@ -315,7 +318,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       .delivery-ready { margin: 0; color: #d3d0d6; font-size: 16px; font-weight: 350; }
       .delivery-notice { margin: 16px 0 0; color: #77727f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; letter-spacing: .12em; line-height: 1.7; text-transform: uppercase; }
       @media (max-width: 760px) { .file-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      @media (max-width: 520px) { .site-header, main, footer { width: min(100% - 32px, 1120px); } .site-header { min-height: 72px; } .brand { font-size: 16px; } .private-label { font-size: 9px; letter-spacing: .08em; } main { padding-top: 54px; } .metadata { gap: 12px 18px; } .metadata-item { gap: 6px; } .metadata-label { font-size: 8px; } .file-grid { grid-template-columns: 1fr; gap: 12px; } .preview { aspect-ratio: 16 / 9; } }
+      @media (max-width: 520px) { .site-header, main, footer { width: min(100% - 32px, 1120px); } .site-header { min-height: 72px; } .brand { font-size: 16px; } .header-actions { gap: 10px; } .language-switch { gap: 2px; } .language-button { padding: 4px 2px; font-size: 10px; } .private-label { display: none; } main { padding-top: 54px; } .metadata { gap: 12px 18px; } .metadata-item { gap: 6px; } .metadata-label { font-size: 8px; } .file-grid { grid-template-columns: 1fr; gap: 12px; } .preview { aspect-ratio: 16 / 9; } }
       @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
     </style>
   </head>
@@ -324,9 +327,9 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       <a class="brand" href="https://tonicamacho.pro/" aria-label="TONICAMACHO.PRO">TONICAMACHO<span>.PRO</span></a>
       <div class="header-actions">
         <nav class="language-switch" aria-label="${escapeHtml(labels.languageLabel)}">
-          <a class="language-button" href="?lang=ca" aria-label="Català" aria-current="${language === "ca"}">CA</a>
-          <a class="language-button" href="?lang=es" aria-label="Español" aria-current="${language === "es"}">ES</a>
-          <a class="language-button" href="?lang=en" aria-label="English" aria-current="${language === "en"}">EN</a>
+          <a class="language-button" href="?lang=ca" aria-label="Català" ${language === "ca" ? 'aria-current="true"' : ""}>CA</a>
+          <a class="language-button" href="?lang=es" aria-label="Español" ${language === "es" ? 'aria-current="true"' : ""}>ES</a>
+          <a class="language-button" href="?lang=en" aria-label="English" ${language === "en" ? 'aria-current="true"' : ""}>EN</a>
         </nav>
         <span class="private-label">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -350,7 +353,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     </main>
     <footer>
       <p class="delivery-label">[ ${labels.delivered} ]</p>
-      <p class="delivery-ready">${manifest.files.length} ${labels.ready}</p>
+      <p class="delivery-ready">${manifest.files.length} ${manifest.files.length === 1 ? labels.readyOne : labels.readyMany}</p>
       <p class="delivery-notice">${labels.notice}</p>
     </footer>
   </body>
