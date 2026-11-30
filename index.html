@@ -461,6 +461,11 @@
         color: #353830;
       }
 
+      .remove-file:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+
       .panel-footer {
         display: flex;
         align-items: center;
@@ -1006,6 +1011,40 @@
         opacity: 1;
       }
 
+      .dialog-link-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+      }
+
+      .copy-link {
+        padding: 0 13px;
+        border: 1px solid #51445d;
+        border-radius: 9px;
+        background: #201b25;
+        color: #d7b8f0;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .copy-link:hover:not(:disabled) {
+        border-color: #a35ee2;
+        background: #2a1c37;
+      }
+
+      .copy-link:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+      }
+
+      .dialog-copy-status {
+        min-height: 1em;
+        margin: -8px 0 0;
+        color: #b7a4c8;
+        font-size: 11px;
+      }
+
       .dialog-actions {
         display: flex;
         justify-content: flex-end;
@@ -1191,7 +1230,11 @@
           <p class="dialog-folder" id="dialog-folder"></p>
           <p class="dialog-message" id="dialog-message"></p>
           <label class="dialog-link-label" id="dialog-link-label" for="dialog-link"></label>
-          <input class="dialog-link" id="dialog-link" type="text" disabled />
+          <div class="dialog-link-row">
+            <input class="dialog-link" id="dialog-link" type="text" readonly disabled />
+            <button class="copy-link" id="copy-link" type="button" disabled></button>
+          </div>
+          <p class="dialog-copy-status" id="dialog-copy-status" aria-live="polite"></p>
           <div class="dialog-actions">
             <button class="dialog-close" id="dialog-close" type="button"></button>
           </div>
@@ -1200,6 +1243,7 @@
 
     </main>
 
+    <script src="./config.js"></script>
     <script>
       const dropzone = document.querySelector("#dropzone");
       const fileInput = document.querySelector("#file-input");
@@ -1209,7 +1253,15 @@
       const chooseButton = document.querySelector("#choose-button");
       const status = document.querySelector("#status");
       const transferDialog = document.querySelector("#transfer-dialog");
+      const folderNameInput = document.querySelector("#folder-name");
+      const dialogLink = document.querySelector("#dialog-link");
+      const copyLinkButton = document.querySelector("#copy-link");
+      const dialogCopyStatus = document.querySelector("#dialog-copy-status");
+      const apiBaseUrl = typeof window.TRANSFER_API_URL === "string"
+        ? window.TRANSFER_API_URL.trim().replace(/\/+$/, "")
+        : "";
       const selectedFiles = new Map();
+      let isUploading = false;
       const translations = {
         ca: {
           title: "TONICAMACHO.PRO — comparteix els teus arxius",
@@ -1229,13 +1281,24 @@
           dropCopy: "Deixa anar els arxius aquí o selecciona'ls des del teu dispositiu.",
           choose: "Selecciona arxius",
           prepare: "Enviar",
-          dialogKicker: "VISTA PRÈVIA · SENSE PUJADA REAL",
-          dialogTitle: "La transferència encara no s'ha enviat",
+          dialogNotConfiguredKicker: "BACKEND NO CONFIGURAT",
+          dialogNotConfiguredTitle: "No s'han enviat els arxius",
+          dialogNotConfiguredMessage: "Has seleccionat {count}, però falta configurar l'adreça HTTPS de l'API Node.js. No s'ha pujat cap arxiu.",
+          dialogSuccessKicker: "ENVIAMENT COMPLETAT",
+          dialogSuccessTitle: "La carpeta ja està disponible",
+          dialogSuccessMessage: "S'han pujat {count}. Comparteix aquest enllaç perquè els puguin descarregar.",
           dialogFolder: "Carpeta: {name}",
-          dialogMessage: "Has seleccionat {count}. Aquesta pàgina encara no està connectada a un servei d'emmagatzematge. Els arxius no s'han pujat i encara no hi ha cap enllaç compartible real.",
           dialogLinkLabel: "Enllaç de la carpeta",
-          dialogLinkPlaceholder: "Disponible quan es connecti l'emmagatzematge",
+          dialogLinkPlaceholder: "L'enllaç apareixerà després de configurar l'API",
+          copyLink: "Copia l'enllaç",
+          linkCopied: "Enllaç copiat.",
+          copyManual: "No s'ha pogut copiar. Selecciona l'enllaç i copia'l manualment.",
           dialogClose: "Tanca",
+          uploading: "Enviant arxius… {percent}%",
+          uploadFailed: "No s'ha pogut completar la pujada. Torna-ho a provar.",
+          storageFull: "No hi ha prou espai lliure a la Raspberry per continuar.",
+          apiUnavailable: "No s'ha pogut connectar amb l'API de la Raspberry.",
+          apiNotConfigured: "L'API no té configurada la seva adreça pública. No s'ha pujat cap arxiu.",
           removeFile: "Eliminar {name}",
           tooLargeOne: "1 arxiu supera el límit de 2 GB i no s'ha afegit.",
           tooLargeMany: "{count} arxius superen el límit de 2 GB i no s'han afegit.",
@@ -1259,13 +1322,24 @@
           dropCopy: "Suelta los archivos aquí o selecciónalos desde tu dispositivo.",
           choose: "Seleccionar archivos",
           prepare: "Enviar",
-          dialogKicker: "VISTA PREVIA · SIN SUBIDA REAL",
-          dialogTitle: "La transferencia aún no se ha enviado",
+          dialogNotConfiguredKicker: "API NO CONFIGURADA",
+          dialogNotConfiguredTitle: "Los archivos no se han enviado",
+          dialogNotConfiguredMessage: "Has seleccionado {count}, pero falta configurar la dirección HTTPS de la API Node.js. No se ha subido ningún archivo.",
+          dialogSuccessKicker: "ENVÍO COMPLETADO",
+          dialogSuccessTitle: "La carpeta ya está disponible",
+          dialogSuccessMessage: "Se han subido {count}. Comparte este enlace para que puedan descargarlos.",
           dialogFolder: "Carpeta: {name}",
-          dialogMessage: "Has seleccionado {count}. Esta página aún no está conectada a un servicio de almacenamiento. Los archivos no se han subido y todavía no existe ningún enlace compartible real.",
           dialogLinkLabel: "Enlace de la carpeta",
-          dialogLinkPlaceholder: "Disponible al conectar el almacenamiento",
+          dialogLinkPlaceholder: "El enlace aparecerá al configurar la API",
+          copyLink: "Copiar enlace",
+          linkCopied: "Enlace copiado.",
+          copyManual: "No se pudo copiar. Selecciona el enlace y cópialo manualmente.",
           dialogClose: "Cerrar",
+          uploading: "Enviando archivos… {percent}%",
+          uploadFailed: "No se pudo completar la subida. Inténtalo de nuevo.",
+          storageFull: "No hay suficiente espacio libre en la Raspberry para continuar.",
+          apiUnavailable: "No se pudo conectar con la API de la Raspberry.",
+          apiNotConfigured: "La API no tiene configurada su dirección pública. No se ha subido ningún archivo.",
           removeFile: "Eliminar {name}",
           tooLargeOne: "1 archivo supera el límite de 2 GB y no se ha añadido.",
           tooLargeMany: "{count} archivos superan el límite de 2 GB y no se han añadido.",
@@ -1289,13 +1363,24 @@
           dropCopy: "Drop files here or select them from your device.",
           choose: "Choose files",
           prepare: "Send",
-          dialogKicker: "PREVIEW · NO FILES UPLOADED",
-          dialogTitle: "The transfer hasn't been sent yet",
+          dialogNotConfiguredKicker: "BACKEND NOT CONFIGURED",
+          dialogNotConfiguredTitle: "Your files haven't been sent",
+          dialogNotConfiguredMessage: "You've selected {count}, but the Node.js API's HTTPS address is not configured. No files have been uploaded.",
+          dialogSuccessKicker: "TRANSFER COMPLETE",
+          dialogSuccessTitle: "Your folder is ready",
+          dialogSuccessMessage: "{count} uploaded. Share this link so others can download the files.",
           dialogFolder: "Folder: {name}",
-          dialogMessage: "You've selected {count}. This page isn't connected to a storage service yet. No files have been uploaded, and there is no real shareable folder link.",
           dialogLinkLabel: "Folder link",
-          dialogLinkPlaceholder: "Available once storage is connected",
+          dialogLinkPlaceholder: "The link will appear after the API is configured",
+          copyLink: "Copy link",
+          linkCopied: "Link copied.",
+          copyManual: "Couldn't copy. Select the link and copy it manually.",
           dialogClose: "Close",
+          uploading: "Sending files… {percent}%",
+          uploadFailed: "The upload couldn't be completed. Please try again.",
+          storageFull: "There isn't enough free space on the Raspberry Pi to continue.",
+          apiUnavailable: "Couldn't connect to the Raspberry Pi API.",
+          apiNotConfigured: "The API's public address isn't configured. No files have been uploaded.",
           removeFile: "Remove {name}",
           tooLargeOne: "1 file exceeds the 2 GB limit and wasn't added.",
           tooLargeMany: "{count} files exceed the 2 GB limit and weren't added.",
@@ -1328,6 +1413,23 @@
           status.textContent = text.emptyFolder;
           return;
         }
+        if (statusState.key === "uploading") {
+          status.textContent = text.uploading.replace("{percent}", statusState.params.percent);
+          return;
+        }
+        if (statusState.key === "storageFull") {
+          status.textContent = text.storageFull;
+          return;
+        }
+        if (statusState.key === "apiUnavailable") {
+          status.textContent = text.apiUnavailable;
+          return;
+        }
+        if (statusState.key === "apiNotConfigured") {
+          status.textContent = text.apiNotConfigured;
+          return;
+        }
+        if (statusState.key === "uploadFailed") status.textContent = text.uploadFailed;
       }
 
       let dialogDetails = null;
@@ -1338,21 +1440,32 @@
         const text = translations[currentLanguage];
         const count = dialogDetails.count;
         const countText = `${count} ${count === 1 ? text.fileOne : text.fileMany}`;
-        document.querySelector("#dialog-kicker").textContent = text.dialogKicker;
-        document.querySelector("#dialog-title").textContent = text.dialogTitle;
+        const isSuccess = dialogDetails.state === "success";
+        document.querySelector("#dialog-kicker").textContent = isSuccess
+          ? text.dialogSuccessKicker
+          : text.dialogNotConfiguredKicker;
+        document.querySelector("#dialog-title").textContent = isSuccess
+          ? text.dialogSuccessTitle
+          : text.dialogNotConfiguredTitle;
         document.querySelector("#dialog-folder").textContent = text.dialogFolder.replace("{name}", dialogDetails.name);
-        document.querySelector("#dialog-message").textContent = text.dialogMessage.replace("{count}", countText);
+        document.querySelector("#dialog-message").textContent = (isSuccess
+          ? text.dialogSuccessMessage
+          : text.dialogNotConfiguredMessage).replace("{count}", countText);
         document.querySelector("#dialog-link-label").textContent = text.dialogLinkLabel;
-        document.querySelector("#dialog-link").placeholder = text.dialogLinkPlaceholder;
+        dialogLink.value = isSuccess ? dialogDetails.shareUrl : "";
+        dialogLink.disabled = !isSuccess;
+        dialogLink.placeholder = isSuccess ? "" : text.dialogLinkPlaceholder;
+        copyLinkButton.disabled = !isSuccess;
+        copyLinkButton.textContent = text.copyLink;
+        dialogCopyStatus.textContent = "";
         document.querySelector("#dialog-close").textContent = text.dialogClose;
       }
 
       function setLanguage(language) {
         if (!translations[language]) return;
 
-        const folderInput = document.querySelector("#folder-name");
         const previousDefault = translations[currentLanguage].folderDefault;
-        const shouldTranslateFolderName = folderInput.value === previousDefault;
+        const shouldTranslateFolderName = folderNameInput.value === previousDefault;
         currentLanguage = language;
         const text = translations[language];
 
@@ -1373,7 +1486,7 @@
         fileInput.setAttribute("aria-label", text.choose);
         document.querySelector("#continue-label").textContent = text.prepare;
 
-        if (shouldTranslateFolderName) folderInput.value = text.folderDefault;
+        if (shouldTranslateFolderName) folderNameInput.value = text.folderDefault;
 
         document.querySelectorAll(".language-button").forEach((button) => {
           const selected = button.dataset.language === language;
@@ -1384,6 +1497,103 @@
         renderFiles();
         renderStatus();
         renderDialog();
+      }
+
+      async function apiRequest(path, options = {}) {
+        const response = await fetch(`${apiBaseUrl}${path}`, options);
+        const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const error = new Error(data?.error || `API request failed with status ${response.status}.`);
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      }
+
+      async function sendTransfer() {
+        const folderName = folderNameInput.value.trim();
+        if (!folderName) {
+          setStatus("emptyFolder");
+          folderNameInput.focus();
+          return;
+        }
+
+        const files = [...selectedFiles.values()];
+        if (!files.length || isUploading) return;
+        setStatus(null);
+
+        if (!apiBaseUrl) {
+          dialogDetails = { state: "not-configured", name: folderName, count: files.length };
+          renderDialog();
+          transferDialog.showModal();
+          return;
+        }
+
+        isUploading = true;
+        chooseButton.disabled = true;
+        fileInput.disabled = true;
+        folderNameInput.disabled = true;
+        continueButton.disabled = true;
+
+        try {
+          const plan = await apiRequest("/api/transfers", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              folderName,
+              files: files.map((file) => ({ name: file.name, size: file.size }))
+            })
+          });
+          if (!plan || typeof plan.uploadId !== "string" ||
+              !Number.isInteger(plan.chunkSize) || plan.chunkSize < 1 || plan.chunkSize > 8 * 1024 * 1024 ||
+              !Array.isArray(plan.files) || plan.files.length !== files.length) {
+            throw new Error("The API returned an invalid upload plan.");
+          }
+
+          const totalChunks = plan.files.reduce((total, file) => total + file.chunkCount, 0);
+          if (!Number.isInteger(totalChunks) || totalChunks < 1) throw new Error("The API returned an invalid chunk count.");
+          let completedChunks = 0;
+          setStatus("uploading", { percent: 0 });
+
+          for (let fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
+            const file = files[fileIndex];
+            const remoteFile = plan.files[fileIndex];
+            if (typeof remoteFile.id !== "string" || !Number.isInteger(remoteFile.chunkCount)) {
+              throw new Error("The API returned invalid file metadata.");
+            }
+
+            for (let chunkIndex = 0; chunkIndex < remoteFile.chunkCount; chunkIndex += 1) {
+              const start = chunkIndex * plan.chunkSize;
+              const chunk = file.slice(start, Math.min(file.size, start + plan.chunkSize));
+              await apiRequest(
+                `/api/transfers/${encodeURIComponent(plan.uploadId)}/files/${encodeURIComponent(remoteFile.id)}/chunks/${chunkIndex}`,
+                { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: chunk }
+              );
+              completedChunks += 1;
+              setStatus("uploading", { percent: Math.round(completedChunks / totalChunks * 100) });
+            }
+          }
+
+          const completed = await apiRequest(`/api/transfers/${encodeURIComponent(plan.uploadId)}/complete`, { method: "POST" });
+          const shareUrl = new URL(completed.shareUrl);
+          if (shareUrl.origin !== new URL(apiBaseUrl).origin) throw new Error("The API returned an unexpected share URL.");
+
+          setStatus(null);
+          dialogDetails = { state: "success", name: folderName, count: files.length, shareUrl: shareUrl.href };
+          renderDialog();
+          transferDialog.showModal();
+        } catch (error) {
+          console.error("Transfer upload failed.", error);
+          setStatus(error.status === 507 ? "storageFull" : error.status === 503
+            ? "apiNotConfigured"
+            : error instanceof TypeError ? "apiUnavailable" : "uploadFailed");
+        } finally {
+          isUploading = false;
+          chooseButton.disabled = false;
+          fileInput.disabled = false;
+          folderNameInput.disabled = false;
+          renderFiles();
+        }
       }
 
       function formatSize(bytes) {
@@ -1424,9 +1634,11 @@
           const remove = document.createElement("button");
           remove.className = "remove-file";
           remove.type = "button";
+          remove.disabled = isUploading;
           remove.setAttribute("aria-label", translations[currentLanguage].removeFile.replace("{name}", file.name));
           remove.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
           remove.addEventListener("click", () => {
+            if (isUploading) return;
             selectedFiles.delete(fileKey(file));
             setStatus(null);
             renderFiles();
@@ -1438,10 +1650,11 @@
 
         const text = translations[currentLanguage];
         fileCount.textContent = `${files.length} ${files.length === 1 ? text.fileOne : text.fileMany}${files.length ? ` · ${formatSize(totalSize)}` : ""}`;
-        continueButton.disabled = files.length === 0;
+        continueButton.disabled = isUploading || files.length === 0;
       }
 
       function addFiles(fileCollection) {
+        if (isUploading) return;
         let tooLarge = 0;
         for (const file of fileCollection) {
           if (file.size > 2 * 1024 * 1024 * 1024) {
@@ -1480,20 +1693,19 @@
         button.addEventListener("click", () => setLanguage(button.dataset.language));
       });
 
-      continueButton.addEventListener("click", () => {
-        const folderName = document.querySelector("#folder-name").value.trim();
-        if (!folderName) {
-          setStatus("emptyFolder");
-          document.querySelector("#folder-name").focus();
-          return;
-        }
-        setStatus(null);
-        dialogDetails = { name: folderName, count: selectedFiles.size };
-        renderDialog();
-        transferDialog.showModal();
-      });
+      continueButton.addEventListener("click", sendTransfer);
 
       document.querySelector("#dialog-close").addEventListener("click", () => transferDialog.close());
+      copyLinkButton.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(dialogLink.value);
+          dialogCopyStatus.textContent = translations[currentLanguage].linkCopied;
+        } catch {
+          dialogLink.focus();
+          dialogLink.select();
+          dialogCopyStatus.textContent = translations[currentLanguage].copyManual;
+        }
+      });
       transferDialog.addEventListener("click", (event) => {
         if (event.target === transferDialog) transferDialog.close();
       });
