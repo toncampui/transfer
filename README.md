@@ -32,6 +32,8 @@ The API source is TypeScript under `src/server/`; the browser upload helper is i
 
 The frontend sends one `multipart/form-data` request to `POST /upload`, with the folder name in `folderName` and each file in a `files` field. The API streams files to disk, publishes the folder, and returns its `shareUrl` only after the upload succeeds. The interface shows an indeterminate upload status because Fetch does not expose upload progress. The server allows up to 100 files and 2 GiB per file, but the proxy or tunnel may impose a lower limit on the complete multipart request body.
 
+Opening a returned `/share/:token` link displays a responsive client-delivery gallery with the folder name, upload date, file count, total size, previews, and individual downloads. Raster images (AVIF, GIF, JPEG, PNG, and WebP) and MP4/WebM videos can be previewed inline; other formats remain downloadable without being rendered in the page.
+
 The API also retains the chunked endpoints at `POST /api/transfers`, `PUT /api/transfers/:uploadId/files/:fileId/chunks/:chunkIndex`, and `POST /api/transfers/:uploadId/complete` for clients that need chunked uploads.
 
 Completed folders stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Incomplete uploads are removed after 24 hours.

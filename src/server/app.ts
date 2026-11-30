@@ -102,17 +102,107 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
+const PREVIEW_MEDIA_TYPES: Record<string, { kind: "image" | "video"; contentType: string }> = {
+  ".avif": { kind: "image", contentType: "image/avif" },
+  ".gif": { kind: "image", contentType: "image/gif" },
+  ".jpeg": { kind: "image", contentType: "image/jpeg" },
+  ".jpg": { kind: "image", contentType: "image/jpeg" },
+  ".png": { kind: "image", contentType: "image/png" },
+  ".webp": { kind: "image", contentType: "image/webp" },
+  ".mp4": { kind: "video", contentType: "video/mp4" },
+  ".webm": { kind: "video", contentType: "video/webm" }
+};
+
+function getPreviewMediaType(fileName: string): { kind: "image" | "video"; contentType: string } | undefined {
+  return PREVIEW_MEDIA_TYPES[path.extname(fileName).toLowerCase()];
+}
+
 function createSharePage(manifest: ShareManifest, token: string, language: Language): string {
   const labels = {
-    ca: { title: "Carpeta compartida", download: "Descarregar", file: "arxiu", files: "arxius" },
-    es: { title: "Carpeta compartida", download: "Descargar", file: "archivo", files: "archivos" },
-    en: { title: "Shared folder", download: "Download", file: "file", files: "files" }
-  }[language] ?? { title: "Shared folder", download: "Download", file: "file", files: "files" };
-  const rows = manifest.files.map((file) => `
-    <li>
-      <div><strong>${escapeHtml(file.name)}</strong><small>${formatBytes(file.size)}</small></div>
-      <a href="/api/transfers/${token}/files/${file.id}">${labels.download}</a>
-    </li>`).join("");
+    ca: {
+      title: "Carpeta compartida",
+      eyebrow: "LLIURAMENT DE FITXERS",
+      photos: "FOTOGRAFIES",
+      videos: "VÍDEOS",
+      other: "ALTRES FITXERS",
+      file: "arxiu",
+      files: "arxius",
+      download: "Descarregar",
+      delivered: "LLIURAMENT COMPLET",
+      ready: "fitxers preparats per descarregar",
+      notice: "Qualsevol persona amb aquest enllaç pot accedir als fitxers."
+    },
+    es: {
+      title: "Carpeta compartida",
+      eyebrow: "ENTREGA DE ARCHIVOS",
+      photos: "FOTOGRAFÍAS",
+      videos: "VÍDEOS",
+      other: "OTROS ARCHIVOS",
+      file: "archivo",
+      files: "archivos",
+      download: "Descargar",
+      delivered: "ENTREGA COMPLETADA",
+      ready: "archivos listos para descargar",
+      notice: "Cualquier persona con este enlace puede acceder a los archivos."
+    },
+    en: {
+      title: "Shared folder",
+      eyebrow: "FILE DELIVERY",
+      photos: "PHOTOS",
+      videos: "VIDEOS",
+      other: "OTHER FILES",
+      file: "file",
+      files: "files",
+      download: "Download",
+      delivered: "DELIVERY COMPLETE",
+      ready: "files ready to download",
+      notice: "Anyone with this link can access these files."
+    }
+  }[language];
+  const images = manifest.files.filter((file) => getPreviewMediaType(file.name)?.kind === "image");
+  const videos = manifest.files.filter((file) => getPreviewMediaType(file.name)?.kind === "video");
+  const mediaIds = new Set([...images, ...videos].map((file) => file.id));
+  const otherFiles = manifest.files.filter((file) => !mediaIds.has(file.id));
+  const totalSize = manifest.files.reduce((total, file) => total + file.size, 0);
+  const locale = { ca: "ca-ES", es: "es-ES", en: "en-GB" }[language];
+  const formattedDate = new Date(manifest.createdAt).toLocaleDateString(locale, {
+    day: "2-digit",
+    month: "long",
+    year: "numeric"
+  });
+  const fileCount = `${manifest.files.length} ${manifest.files.length === 1 ? labels.file : labels.files}`;
+  const downloadUrl = (file: ShareFile) => `/api/transfers/${token}/files/${file.id}`;
+  const mediaCards = (files: ShareFile[]) => files.map((file) => {
+    const media = getPreviewMediaType(file.name);
+    const previewUrl = `${downloadUrl(file)}/preview`;
+    const extension = path.extname(file.name).slice(1).toUpperCase() || "FILE";
+    const preview = media?.kind === "image"
+      ? `<img class="preview-image" src="${previewUrl}" alt="${escapeHtml(file.name)}" loading="lazy" decoding="async">`
+      : media?.kind === "video"
+        ? `<video class="preview-video" src="${previewUrl}" controls preload="metadata" playsinline aria-label="${escapeHtml(file.name)}"></video>`
+        : `<div class="file-placeholder" aria-hidden="true"><span>${escapeHtml(extension)}</span></div>`;
+
+    return `
+      <article class="file-card">
+        <div class="preview">${preview}<span class="file-badge">${escapeHtml(extension)}</span></div>
+        <div class="file-details">
+          <div class="file-copy">
+            <h3 title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</h3>
+            <p>${formatBytes(file.size)}</p>
+          </div>
+          <a class="download-button" href="${downloadUrl(file)}" download aria-label="${labels.download} ${escapeHtml(file.name)}">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>${labels.download}</span>
+          </a>
+        </div>
+      </article>`;
+  }).join("");
+  const section = (title: string, files: ShareFile[], className = "") => files.length
+    ? `<section class="file-section ${className}">
+        <h2 class="section-title"><span aria-hidden="true">[</span> ${title} <span class="section-count">— ${files.length}</span> <span aria-hidden="true">]</span></h2>
+        <div class="file-grid">${mediaCards(files)}</div>
+      </section>`
+    : "";
 
   return `<!doctype html>
 <html lang="${language}">
@@ -120,32 +210,86 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex, nofollow">
     <title>${escapeHtml(manifest.folderName)} · ${labels.title}</title>
     <style>
       * { box-sizing: border-box; }
-      body { margin: 0; min-height: 100vh; padding: 32px 18px; background: #000; color: #fff; font: 16px system-ui, sans-serif; }
-      main { width: min(720px, 100%); margin: 8vh auto; padding: clamp(22px, 5vw, 42px); border: 1px solid #302b35; border-radius: 20px; background: #101012; }
-      .brand { margin: 0 0 34px; font-size: 15px; font-weight: 900; letter-spacing: -.5px; }
+      :root { color-scheme: dark; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #fff; background: #050506; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+      body { position: relative; min-height: 100vh; margin: 0; overflow-x: hidden; background: #050506; }
+      body::before, body::after { position: fixed; z-index: 0; width: 70vw; height: 70vw; border-radius: 50%; background: #863ecc; content: ""; filter: blur(130px); opacity: .07; pointer-events: none; }
+      body::before { top: 8%; right: -40vw; }
+      body::after { bottom: -45vw; left: -40vw; opacity: .09; }
+      a { color: inherit; }
+      .site-header, main, footer { position: relative; z-index: 1; width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+      .site-header { display: flex; align-items: center; justify-content: space-between; min-height: 92px; border-bottom: 1px solid rgba(255,255,255,.08); }
+      .brand { color: #fff; font-size: 19px; font-weight: 850; letter-spacing: -1px; text-decoration: none; }
       .brand span { color: #a35ee2; }
-      .eyebrow { color: #b278e4; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase; }
-      h1 { margin: 10px 0; font-size: clamp(30px, 7vw, 48px); letter-spacing: -1.6px; overflow-wrap: anywhere; }
-      .count { color: #aaa6b0; }
-      ul { display: grid; gap: 10px; margin: 30px 0 0; padding: 0; list-style: none; }
-      li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px; border: 1px solid #302d33; border-radius: 10px; background: #171619; }
-      strong { display: block; overflow-wrap: anywhere; }
-      small { display: block; margin-top: 5px; color: #a4a0a9; }
-      a { flex: 0 0 auto; padding: 10px 13px; border-radius: 8px; background: #863ecc; color: white; font-size: 13px; font-weight: 700; text-decoration: none; }
-      a:hover { background: #9c50df; }
+      .private-label { display: inline-flex; align-items: center; gap: 9px; color: #aaa6b0; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
+      .private-label svg { width: 15px; color: #a35ee2; }
+      main { padding: clamp(54px, 9vh, 105px) 0 76px; }
+      .intro { padding-bottom: 34px; border-bottom: 1px solid rgba(255,255,255,.12); }
+      .eyebrow, .section-title, .delivery-label { color: #b278e4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; letter-spacing: .24em; text-transform: uppercase; }
+      .eyebrow { margin: 0 0 17px; }
+      h1 { max-width: 100%; margin: 0 0 25px; overflow-wrap: anywhere; font-size: clamp(34px, 6vw, 62px); font-weight: 850; letter-spacing: -.055em; line-height: 1.05; }
+      .metadata { display: flex; flex-wrap: wrap; gap: 14px 32px; color: #d3d0d6; font-size: 13px; }
+      .metadata-item { display: flex; align-items: center; gap: 9px; }
+      .metadata-item svg { width: 15px; height: 15px; color: #a35ee2; }
+      .metadata-label { color: #77727f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+      .file-section { margin-top: 42px; }
+      .section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 19px; }
+      .section-count { color: #77727f; }
+      .file-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 17px; }
+      .file-card { min-width: 0; overflow: hidden; border: 1px solid rgba(255,255,255,.1); border-radius: 15px; background: rgba(255,255,255,.025); transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+      .file-card:hover { transform: translateY(-3px); border-color: rgba(134,62,204,.48); box-shadow: 0 14px 38px rgba(134,62,204,.08); }
+      .preview { position: relative; display: grid; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: #111014; }
+      .preview-image, .preview-video { width: 100%; height: 100%; object-fit: cover; }
+      .preview-video { background: #080709; object-fit: contain; }
+      .file-placeholder { display: grid; width: 76px; height: 88px; place-items: center; border: 1px solid rgba(178,120,228,.32); border-radius: 12px; background: rgba(134,62,204,.12); color: #c9a0ee; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; letter-spacing: .1em; }
+      .file-badge { position: absolute; top: 12px; left: 12px; padding: 6px 9px; border: 1px solid rgba(255,255,255,.12); border-radius: 99px; background: rgba(0,0,0,.68); color: #ddd8e2; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; letter-spacing: .1em; }
+      .file-details { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; }
+      .file-copy { min-width: 0; }
+      .file-copy h3 { margin: 0; overflow: hidden; color: #f6f3f8; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+      .file-copy p { margin: 5px 0 0; color: #77727f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+      .download-button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 7px; min-height: 37px; padding: 0 12px; border-radius: 99px; background: #863ecc; color: #fff; font-size: 9px; font-weight: 800; letter-spacing: .1em; text-decoration: none; text-transform: uppercase; transition: background .2s ease, color .2s ease; }
+      .download-button:hover { background: #fff; color: #151019; }
+      .download-button:focus-visible { outline: 2px solid #c99af1; outline-offset: 3px; }
+      .download-button svg { width: 13px; height: 13px; }
+      footer { padding: 29px 0 46px; border-top: 1px solid rgba(255,255,255,.1); text-align: center; }
+      .delivery-label { margin: 0 0 12px; }
+      .delivery-ready { margin: 0; color: #d3d0d6; font-size: 16px; font-weight: 350; }
+      .delivery-notice { margin: 16px 0 0; color: #77727f; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; letter-spacing: .12em; line-height: 1.7; text-transform: uppercase; }
+      @media (max-width: 760px) { .file-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media (max-width: 520px) { .site-header, main, footer { width: min(100% - 32px, 1120px); } .site-header { min-height: 72px; } .brand { font-size: 16px; } .private-label { font-size: 9px; letter-spacing: .08em; } main { padding-top: 54px; } .metadata { gap: 12px 18px; } .metadata-item { gap: 6px; } .metadata-label { font-size: 8px; } .file-grid { grid-template-columns: 1fr; gap: 12px; } .preview { aspect-ratio: 16 / 9; } }
+      @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
     </style>
   </head>
   <body>
+    <header class="site-header">
+      <a class="brand" href="https://tonicamacho.pro/" aria-label="TONICAMACHO.PRO">TONICAMACHO<span>.PRO</span></a>
+      <span class="private-label">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        ${labels.title}
+      </span>
+    </header>
     <main>
-      <p class="brand">TONICAMACHO<span>.PRO</span></p>
-      <p class="eyebrow">${labels.title}</p>
-      <h1>${escapeHtml(manifest.folderName)}</h1>
-      <p class="count">${manifest.files.length} ${manifest.files.length === 1 ? labels.file : labels.files}</p>
-      <ul>${rows}</ul>
+      <section class="intro" aria-labelledby="folder-title">
+        <p class="eyebrow">[ ${labels.eyebrow} ]</p>
+        <h1 id="folder-title">${escapeHtml(manifest.folderName)}</h1>
+        <div class="metadata">
+          <div class="metadata-item"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3v4m9-4v4M3.5 10h17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span class="metadata-label">${formattedDate}</span></div>
+          <div class="metadata-item"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H10l2 2h5.5A2.5 2.5 0 0 1 20 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-10Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span class="metadata-label">${fileCount}</span></div>
+          <div class="metadata-item"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v18m-6-6 6 6 6-6M6 7l6-4 6 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="metadata-label">${formatBytes(totalSize)}</span></div>
+        </div>
+      </section>
+      ${section(labels.photos, images)}
+      ${section(labels.videos, videos)}
+      ${section(labels.other, otherFiles, "other-files")}
     </main>
+    <footer>
+      <p class="delivery-label">[ ${labels.delivered} ]</p>
+      <p class="delivery-ready">${manifest.files.length} ${labels.ready}</p>
+      <p class="delivery-notice">${labels.notice}</p>
+    </footer>
   </body>
 </html>`;
 }
@@ -230,6 +374,30 @@ function parseShareManifest(serialized: string): ShareManifest {
   const manifest: unknown = JSON.parse(serialized);
   if (!isShareManifest(manifest)) throw new Error("Stored share manifest is invalid.");
   return manifest;
+}
+
+async function resolveShareFile(
+  sharesDirectory: string,
+  token: unknown,
+  fileId: unknown
+): Promise<{ shareDirectory: string; file: ShareFile }> {
+  if (!isSafeIdentifier(token, /^[A-Za-z0-9_-]{43}$/) ||
+      !isSafeIdentifier(fileId, /^[a-f0-9]{32}$/)) {
+    throw new HttpError(404, "File not found.");
+  }
+
+  const shareDirectory = path.join(sharesDirectory, token);
+  let manifest: ShareManifest;
+  try {
+    manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "File not found.");
+    throw error;
+  }
+
+  const file = manifest.files.find((entry) => entry.id === fileId);
+  if (!file) throw new HttpError(404, "File not found.");
+  return { shareDirectory, file };
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -714,23 +882,35 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     }
   });
 
+  app.get("/api/transfers/:token/files/:fileId/preview", async (request, response, next) => {
+    try {
+      const { shareDirectory, file } = await resolveShareFile(
+        sharesDirectory,
+        request.params.token,
+        request.params.fileId
+      );
+      const mediaType = getPreviewMediaType(file.name);
+      if (!mediaType) throw new HttpError(415, "Preview is not available for this file type.");
+
+      response.set("Cache-Control", "private, no-store");
+      response.set("X-Content-Type-Options", "nosniff");
+      response.set("Content-Disposition", "inline");
+      response.type(mediaType.contentType);
+      response.sendFile(path.join(shareDirectory, "files", `${file.id}.part`), (error) => {
+        if (error && !response.headersSent) next(error);
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/api/transfers/:token/files/:fileId", async (request, response, next) => {
     try {
-      if (!isSafeIdentifier(request.params.token, /^[A-Za-z0-9_-]{43}$/) ||
-          !isSafeIdentifier(request.params.fileId, /^[a-f0-9]{32}$/)) {
-        throw new HttpError(404, "File not found.");
-      }
-      const shareDirectory = path.join(sharesDirectory, request.params.token);
-      let manifest: ShareManifest;
-      try {
-        manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
-      } catch (error) {
-        if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "File not found.");
-        throw error;
-      }
-
-      const file = manifest.files.find((entry) => entry.id === request.params.fileId);
-      if (!file) throw new HttpError(404, "File not found.");
+      const { shareDirectory, file } = await resolveShareFile(
+        sharesDirectory,
+        request.params.token,
+        request.params.fileId
+      );
       response.set("Cache-Control", "private, no-store");
       response.set("X-Content-Type-Options", "nosniff");
       response.download(path.join(shareDirectory, "files", `${file.id}.part`), file.name, (error) => {

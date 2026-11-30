@@ -84,6 +84,51 @@ test("accepts multipart files and returns a downloadable share link", async () =
   });
 });
 
+test("renders a client-style gallery and previews only supported media", async () => {
+  await withApi({}, async (baseUrl) => {
+    const formData = new FormData();
+    formData.append("folderName", "Project delivery");
+    formData.append("files", new Blob(["picture"]), "preview.jpg");
+    formData.append("files", new Blob(["movie"]), "clip.mp4");
+    formData.append("files", new Blob(["document"]), "notes.html");
+
+    const upload = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(upload.status, 201);
+    const { shareUrl } = await upload.json();
+    const token = new URL(shareUrl).pathname.split("/").at(-1);
+    const sharePage = await fetch(`${baseUrl}/share/${token}`);
+    const html = await sharePage.text();
+    assert.equal(sharePage.status, 200);
+    assert.match(html, /FILE DELIVERY/);
+    assert.match(html, /PHOTOS/);
+    assert.match(html, /VIDEOS/);
+    assert.match(html, /OTHER FILES/);
+    assert.match(html, /preview\.jpg/);
+    assert.match(html, /clip\.mp4/);
+    assert.match(html, /notes\.html/);
+
+    const imageId = html.match(new RegExp(`<img[^>]+src="/api/transfers/${token}/files/([a-f0-9]{32})/preview`))?.[1];
+    const videoId = html.match(new RegExp(`<video[^>]+src="/api/transfers/${token}/files/([a-f0-9]{32})/preview`))?.[1];
+    const otherId = html.match(new RegExp(`title="notes\\.html"[\\s\\S]*?href="/api/transfers/${token}/files/([a-f0-9]{32})" download`))?.[1];
+    assert.ok(imageId);
+    assert.ok(videoId);
+    assert.ok(otherId);
+
+    const imagePreview = await fetch(`${baseUrl}/api/transfers/${token}/files/${imageId}/preview`);
+    assert.equal(imagePreview.status, 200);
+    assert.match(imagePreview.headers.get("content-type"), /^image\/jpeg/);
+    assert.equal(imagePreview.headers.get("content-disposition"), "inline");
+    assert.equal(await imagePreview.text(), "picture");
+
+    const videoPreview = await fetch(`${baseUrl}/api/transfers/${token}/files/${videoId}/preview`);
+    assert.equal(videoPreview.status, 200);
+    assert.match(videoPreview.headers.get("content-type"), /^video\/mp4/);
+
+    const unsupportedPreview = await fetch(`${baseUrl}/api/transfers/${token}/files/${otherId}/preview`);
+    assert.equal(unsupportedPreview.status, 415);
+  });
+});
+
 test("rejects oversized multipart files and removes partial uploads", async () => {
   await withApi({}, async (baseUrl, storageDirectory) => {
     const formData = new FormData();
