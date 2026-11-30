@@ -66,26 +66,26 @@ test("accepts multipart files and returns a downloadable share link", async () =
     const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
     assert.equal(response.status, 201);
     const { shareUrl } = await response.json();
-    assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
+    assert.match(shareUrl, /^https:\/\/files\.example\.test\/[a-f0-9]{16}$/);
 
-    const token = new URL(shareUrl).pathname.split("/").at(-1);
-    const sharePage = await fetch(`${baseUrl}/share/${token}`);
+    const token = new URL(shareUrl).pathname.slice(1);
+    const sharePage = await fetch(`${baseUrl}/${token}`);
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
     assert.match(html, /&lt;Summer &amp; friends&gt;/);
     assert.match(html, /notes\.txt/);
     assert.match(html, /empty\.bin/);
 
-    const fileId = html.match(new RegExp(`/api/transfers/${token}/files/([a-f0-9]{32})`))?.[1];
+    const fileId = html.match(new RegExp(`/${token}/arxiu/([a-f0-9]{32})`))?.[1];
     assert.ok(fileId);
-    const download = await fetch(`${baseUrl}/api/transfers/${token}/files/${fileId}`);
+    const download = await fetch(`${baseUrl}/${token}/arxiu/${fileId}`);
     assert.equal(download.status, 200);
     assert.equal(await download.text(), "data");
   });
 });
 
 test("renders a client-style gallery and previews only supported media", async () => {
-  await withApi({}, async (baseUrl) => {
+  await withApi({ shareBaseUrl: "https://transfer.example.test" }, async (baseUrl) => {
     const formData = new FormData();
     formData.append("folderName", "Project delivery");
     formData.append("files", new Blob(["picture"]), "preview.jpg");
@@ -95,8 +95,9 @@ test("renders a client-style gallery and previews only supported media", async (
     const upload = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
     assert.equal(upload.status, 201);
     const { shareUrl } = await upload.json();
-    const token = new URL(shareUrl).pathname.split("/").at(-1);
-    const sharePage = await fetch(`${baseUrl}/share/${token}`);
+    assert.match(shareUrl, /^https:\/\/transfer\.example\.test\/[a-f0-9]{16}$/);
+    const token = new URL(shareUrl).pathname.slice(1);
+    const sharePage = await fetch(`${baseUrl}/${token}`);
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
     assert.match(html, /FILE DELIVERY/);
@@ -107,25 +108,50 @@ test("renders a client-style gallery and previews only supported media", async (
     assert.match(html, /clip\.mp4/);
     assert.match(html, /notes\.html/);
 
-    const imageId = html.match(new RegExp(`<img[^>]+src="/api/transfers/${token}/files/([a-f0-9]{32})/preview`))?.[1];
-    const videoId = html.match(new RegExp(`<video[^>]+src="/api/transfers/${token}/files/([a-f0-9]{32})/preview`))?.[1];
-    const otherId = html.match(new RegExp(`title="notes\\.html"[\\s\\S]*?href="/api/transfers/${token}/files/([a-f0-9]{32})" download`))?.[1];
+    const imageId = html.match(new RegExp(`<img[^>]+src="/${token}/arxiu/([a-f0-9]{32})/preview`))?.[1];
+    const videoId = html.match(new RegExp(`<video[^>]+src="/${token}/arxiu/([a-f0-9]{32})/preview`))?.[1];
+    const otherId = html.match(new RegExp(`title="notes\\.html"[\\s\\S]*?href="/${token}/arxiu/([a-f0-9]{32})" download`))?.[1];
     assert.ok(imageId);
     assert.ok(videoId);
     assert.ok(otherId);
 
-    const imagePreview = await fetch(`${baseUrl}/api/transfers/${token}/files/${imageId}/preview`);
+    const imagePreview = await fetch(`${baseUrl}/${token}/arxiu/${imageId}/preview`);
     assert.equal(imagePreview.status, 200);
     assert.match(imagePreview.headers.get("content-type"), /^image\/jpeg/);
     assert.equal(imagePreview.headers.get("content-disposition"), "inline");
     assert.equal(await imagePreview.text(), "picture");
 
-    const videoPreview = await fetch(`${baseUrl}/api/transfers/${token}/files/${videoId}/preview`);
+    const videoPreview = await fetch(`${baseUrl}/${token}/arxiu/${videoId}/preview`);
     assert.equal(videoPreview.status, 200);
     assert.match(videoPreview.headers.get("content-type"), /^video\/mp4/);
 
-    const unsupportedPreview = await fetch(`${baseUrl}/api/transfers/${token}/files/${otherId}/preview`);
+    const unsupportedPreview = await fetch(`${baseUrl}/${token}/arxiu/${otherId}/preview`);
     assert.equal(unsupportedPreview.status, 415);
+  });
+});
+
+test("keeps previously issued long share links working", async () => {
+  await withApi({}, async (baseUrl, storageDirectory) => {
+    const token = "A".repeat(43);
+    const fileId = "a".repeat(32);
+    const shareDirectory = path.join(storageDirectory, "shares", token);
+    await mkdir(path.join(shareDirectory, "files"), { recursive: true });
+    await writeFile(path.join(shareDirectory, "manifest.json"), JSON.stringify({
+      folderName: "Legacy delivery",
+      createdAt: Date.now(),
+      files: [{ id: fileId, name: "old.txt", size: 3 }]
+    }));
+    await writeFile(path.join(shareDirectory, "files", `${fileId}.part`), "old");
+
+    const sharePage = await fetch(`${baseUrl}/share/${token}`);
+    const html = await sharePage.text();
+    assert.equal(sharePage.status, 200);
+    assert.match(html, /Legacy delivery/);
+    assert.match(html, new RegExp(`/api/transfers/${token}/files/${fileId}`));
+
+    const download = await fetch(`${baseUrl}/api/transfers/${token}/files/${fileId}`);
+    assert.equal(download.status, 200);
+    assert.equal(await download.text(), "old");
   });
 });
 
@@ -142,7 +168,7 @@ test("rejects oversized multipart files and removes partial uploads", async () =
 });
 
 test("creates a share link after chunked uploads and serves exact file bytes", async () => {
-  await withApi({ corsOrigins: ["https://toncampui.github.io"] }, async (baseUrl) => {
+  await withApi({ corsOrigins: ["https://toncampui.github.io"] }, async (baseUrl, storageDirectory) => {
     const health = await fetch(`${baseUrl}/api/health`);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: true });
@@ -157,6 +183,11 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal("shareUrl" in plan, false);
     assert.deepEqual(plan.files.map((file) => file.chunkCount), [2, 1]);
 
+    const metadataPath = path.join(storageDirectory, ".incoming", plan.uploadId, "upload.json");
+    const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+    metadata.token = "A".repeat(43);
+    await writeFile(metadataPath, JSON.stringify(metadata));
+
     const incomplete = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
     assert.equal(incomplete.status, 409);
 
@@ -170,10 +201,10 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     const completion = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
     assert.equal(completion.status, 201);
     const { shareUrl } = await completion.json();
-    assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
+    assert.match(shareUrl, /^https:\/\/files\.example\.test\/[a-f0-9]{16}$/);
 
-    const token = new URL(shareUrl).pathname.split("/").at(-1);
-    const sharePage = await fetch(`${baseUrl}/share/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });
+    const token = new URL(shareUrl).pathname.slice(1);
+    const sharePage = await fetch(`${baseUrl}/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
     assert.match(html, /<html lang="es">/);
@@ -181,12 +212,12 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.match(html, /2 archivos/);
     assert.match(html, /&lt;unsafe&gt;\.txt/);
 
-    const fileResponse = await fetch(`${baseUrl}/api/transfers/${token}/files/${plan.files[0].id}`);
+    const fileResponse = await fetch(`${baseUrl}/${token}/arxiu/${plan.files[0].id}`);
     assert.equal(fileResponse.status, 200);
     assert.deepEqual(Buffer.from(await fileResponse.arrayBuffer()), Buffer.from("abcdef"));
     assert.ok(fileResponse.headers.get("content-disposition").includes('filename="<unsafe>.txt"'));
 
-    const emptyFile = await fetch(`${baseUrl}/api/transfers/${token}/files/${plan.files[1].id}`);
+    const emptyFile = await fetch(`${baseUrl}/${token}/arxiu/${plan.files[1].id}`);
     assert.equal(emptyFile.status, 200);
     assert.equal((await emptyFile.arrayBuffer()).byteLength, 0);
   });

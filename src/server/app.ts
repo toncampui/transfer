@@ -44,6 +44,7 @@ interface ShareManifest {
 interface CreateAppOptions {
   storageDirectory?: string;
   publicBaseUrl?: string;
+  shareBaseUrl?: string;
   corsOrigins?: string[];
   minimumFreeBytes?: number;
   maximumFileBytes?: number;
@@ -72,6 +73,14 @@ function randomHex(bytes = 16): string {
 
 function isSafeIdentifier(value: unknown, pattern: RegExp): value is string {
   return typeof value === "string" && pattern.test(value);
+}
+
+function isShortShareToken(value: unknown): value is string {
+  return isSafeIdentifier(value, /^[a-f0-9]{16}$/);
+}
+
+function isShareToken(value: unknown): value is string {
+  return isShortShareToken(value) || isSafeIdentifier(value, /^[A-Za-z0-9_-]{43}$/);
 }
 
 function sanitizedFileName(name: string): string {
@@ -171,10 +180,15 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     year: "numeric"
   });
   const fileCount = `${manifest.files.length} ${manifest.files.length === 1 ? labels.file : labels.files}`;
-  const downloadUrl = (file: ShareFile) => `/api/transfers/${token}/files/${file.id}`;
+  const fileUrl = (file: ShareFile, preview = false) => {
+    const url = isShortShareToken(token)
+      ? `/${token}/arxiu/${file.id}`
+      : `/api/transfers/${token}/files/${file.id}`;
+    return preview ? `${url}/preview` : url;
+  };
   const mediaCards = (files: ShareFile[]) => files.map((file) => {
     const media = getPreviewMediaType(file.name);
-    const previewUrl = `${downloadUrl(file)}/preview`;
+    const previewUrl = fileUrl(file, true);
     const extension = path.extname(file.name).slice(1).toUpperCase() || "FILE";
     const preview = media?.kind === "image"
       ? `<img class="preview-image" src="${previewUrl}" alt="${escapeHtml(file.name)}" loading="lazy" decoding="async">`
@@ -190,7 +204,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
             <h3 title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</h3>
             <p>${formatBytes(file.size)}</p>
           </div>
-          <a class="download-button" href="${downloadUrl(file)}" download aria-label="${labels.download} ${escapeHtml(file.name)}">
+          <a class="download-button" href="${fileUrl(file)}" download aria-label="${labels.download} ${escapeHtml(file.name)}">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>${labels.download}</span>
           </a>
@@ -334,8 +348,7 @@ function isUploadMetadata(value: unknown): value is UploadMetadata {
   return isRecord(value) &&
     typeof value.uploadId === "string" &&
     /^[a-f0-9]{32}$/.test(value.uploadId) &&
-    typeof value.token === "string" &&
-    /^[A-Za-z0-9_-]{43}$/.test(value.token) &&
+    isShareToken(value.token) &&
     typeof value.folderName === "string" &&
     typeof value.createdAt === "number" &&
     Number.isFinite(value.createdAt) &&
@@ -376,25 +389,32 @@ function parseShareManifest(serialized: string): ShareManifest {
   return manifest;
 }
 
+async function resolveShareManifest(
+  sharesDirectory: string,
+  token: unknown
+): Promise<{ shareDirectory: string; manifest: ShareManifest }> {
+  if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
+
+  const shareDirectory = path.join(sharesDirectory, token);
+  try {
+    const manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
+    return { shareDirectory, manifest };
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Folder not found.");
+    throw error;
+  }
+}
+
 async function resolveShareFile(
   sharesDirectory: string,
   token: unknown,
   fileId: unknown
 ): Promise<{ shareDirectory: string; file: ShareFile }> {
-  if (!isSafeIdentifier(token, /^[A-Za-z0-9_-]{43}$/) ||
-      !isSafeIdentifier(fileId, /^[a-f0-9]{32}$/)) {
+  if (!isShareToken(token) || !isSafeIdentifier(fileId, /^[a-f0-9]{32}$/)) {
     throw new HttpError(404, "File not found.");
   }
 
-  const shareDirectory = path.join(sharesDirectory, token);
-  let manifest: ShareManifest;
-  try {
-    manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
-  } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "File not found.");
-    throw error;
-  }
-
+  const { shareDirectory, manifest } = await resolveShareManifest(sharesDirectory, token);
   const file = manifest.files.find((entry) => entry.id === fileId);
   if (!file) throw new HttpError(404, "File not found.");
   return { shareDirectory, file };
@@ -445,6 +465,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const incomingDirectory = path.join(storageDirectory, ".incoming");
   const sharesDirectory = path.join(storageDirectory, "shares");
   const publicBaseUrl = (options.publicBaseUrl ?? process.env.PUBLIC_BASE_URL ?? "").replace(/\/+$/, "");
+  const shareBaseUrl = (options.shareBaseUrl ?? process.env.SHARE_BASE_URL ?? publicBaseUrl).replace(/\/+$/, "");
   const corsOrigins = options.corsOrigins ?? (process.env.CORS_ORIGINS ?? "https://toncampui.github.io")
     .split(",").map((origin) => origin.trim()).filter(Boolean);
   const minimumFreeBytes = parseInteger(options.minimumFreeBytes ?? process.env.MIN_FREE_BYTES, DEFAULT_MIN_FREE_BYTES);
@@ -455,13 +476,17 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   if (chunkSizeBytes < 1 || chunkSizeBytes > DEFAULT_CHUNK_SIZE) {
     throw new Error(`Chunk size must be between 1 byte and ${DEFAULT_CHUNK_SIZE} bytes.`);
   }
-  if (publicBaseUrl) {
-    const publicUrl = new URL(publicBaseUrl);
+  if (publicBaseUrl && !shareBaseUrl) {
+    throw new Error("SHARE_BASE_URL must be configured when PUBLIC_BASE_URL is set.");
+  }
+  for (const [name, url] of [["PUBLIC_BASE_URL", publicBaseUrl], ["SHARE_BASE_URL", shareBaseUrl]] as const) {
+    if (!url) continue;
+    const publicUrl = new URL(url);
     if (publicUrl.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(publicUrl.hostname)) {
-      throw new Error("PUBLIC_BASE_URL must use HTTPS outside localhost.");
+      throw new Error(`${name} must use HTTPS outside localhost.`);
     }
     if (publicUrl.username || publicUrl.password || publicUrl.pathname !== "/" || publicUrl.search || publicUrl.hash) {
-      throw new Error("PUBLIC_BASE_URL must be an origin without a path, query, or fragment.");
+      throw new Error(`${name} must be an origin without a path, query, or fragment.`);
     }
   }
 
@@ -567,6 +592,13 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     legacyHeaders: false
   });
 
+  const shareAccessLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 1000,
+    standardHeaders: "draft-8",
+    legacyHeaders: false
+  });
+
   app.post("/upload", createTransferLimiter, async (request, response, next) => {
     let uploadDirectory: string | undefined;
     try {
@@ -582,7 +614,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       }
 
       const uploadId = randomHex();
-      const token = randomBytes(32).toString("base64url");
+      const token = randomHex(8);
       uploadDirectory = path.join(incomingDirectory, uploadId);
       const filesDirectory = path.join(uploadDirectory, "files");
       const markerPath = path.join(uploadDirectory, "upload.json");
@@ -665,7 +697,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       };
       await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
       await rename(uploadDirectory, path.join(sharesDirectory, token));
-      response.status(201).json({ shareUrl: `${publicBaseUrl}/share/${token}` });
+      response.status(201).json({ shareUrl: `${shareBaseUrl}/${token}` });
     } catch (error) {
       if (uploadDirectory) await rm(uploadDirectory, { recursive: true, force: true });
       next(error);
@@ -710,7 +742,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       }
 
       const uploadId = randomHex();
-      const token = randomBytes(32).toString("base64url");
+      const token = randomHex(8);
       const uploadDirectory = path.join(incomingDirectory, uploadId);
       await mkdir(path.join(uploadDirectory, "files"), { recursive: true });
       const metadata: UploadMetadata = {
@@ -839,7 +871,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
           if ((await stat(partPath)).size !== file.size) throw new HttpError(409, "A file is incomplete.");
         }
 
-        const shareDirectory = path.join(sharesDirectory, metadata.token);
+        const shareToken = isShortShareToken(metadata.token) ? metadata.token : randomHex(8);
+        const shareDirectory = path.join(sharesDirectory, shareToken);
         await mkdir(sharesDirectory, { recursive: true });
         const manifest = {
           folderName: metadata.folderName,
@@ -849,40 +882,37 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
         await rename(uploadDirectory, shareDirectory);
 
-        response.status(201).json({ shareUrl: `${publicBaseUrl}/share/${metadata.token}` });
+        response.status(201).json({ shareUrl: `${shareBaseUrl}/${shareToken}` });
       });
     } catch (error) {
       next(error);
     }
   });
 
-  app.get("/share/:token", async (request, response, next) => {
+  const sendSharePage: express.RequestHandler = async (request, response, next) => {
     try {
-      if (!isSafeIdentifier(request.params.token, /^[A-Za-z0-9_-]{43}$/)) {
-        throw new HttpError(404, "Folder not found.");
-      }
-      const manifestPath = path.join(sharesDirectory, request.params.token, "manifest.json");
-      let manifest: ShareManifest;
-      try {
-        manifest = parseShareManifest(await readFile(manifestPath, "utf8"));
-      } catch (error) {
-        if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Folder not found.");
-        throw error;
-      }
-
+      const token = request.params.token;
+      if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
+      const { manifest } = await resolveShareManifest(sharesDirectory, token);
       const acceptedLanguage = request.get("accept-language")
         ?.split(",")[0]
         ?.split("-")[0]
         ?.toLowerCase();
       const language: Language = isLanguage(acceptedLanguage) ? acceptedLanguage : "en";
       response.set("Cache-Control", "no-store");
-      response.type("html").send(createSharePage(manifest, request.params.token, language));
+      response.type("html").send(createSharePage(manifest, token, language));
     } catch (error) {
       next(error);
     }
+  };
+
+  app.get("/share/:token", shareAccessLimiter, sendSharePage);
+  app.get("/:token", shareAccessLimiter, (request, response, next) => {
+    if (!isShortShareToken(request.params.token)) return next();
+    return sendSharePage(request, response, next);
   });
 
-  app.get("/api/transfers/:token/files/:fileId/preview", async (request, response, next) => {
+  const sendSharePreview: express.RequestHandler = async (request, response, next) => {
     try {
       const { shareDirectory, file } = await resolveShareFile(
         sharesDirectory,
@@ -902,9 +932,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     } catch (error) {
       next(error);
     }
-  });
+  };
 
-  app.get("/api/transfers/:token/files/:fileId", async (request, response, next) => {
+  app.get("/api/transfers/:token/files/:fileId/preview", shareAccessLimiter, sendSharePreview);
+  app.get("/:token/arxiu/:fileId/preview", shareAccessLimiter, sendSharePreview);
+
+  const sendShareFile: express.RequestHandler = async (request, response, next) => {
     try {
       const { shareDirectory, file } = await resolveShareFile(
         sharesDirectory,
@@ -919,7 +952,10 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     } catch (error) {
       next(error);
     }
-  });
+  };
+
+  app.get("/api/transfers/:token/files/:fileId", shareAccessLimiter, sendShareFile);
+  app.get("/:token/arxiu/:fileId", shareAccessLimiter, sendShareFile);
 
   const errorHandler: ErrorRequestHandler = (error, _request, response, next) => {
     if (response.headersSent) return next(error);

@@ -11,7 +11,7 @@ The public page remains static on GitHub Pages. This Node.js API runs on the Ras
    cp .env.example .env
    ```
 
-   Set `UPLOAD_DIR` to a persistent disk location, `PUBLIC_BASE_URL` to the HTTPS hostname assigned to the Cloudflare Tunnel, and `CORS_ORIGINS` to the frontend origins, for example `https://toncampui.github.io,https://transfer.tonicamacho.pro`.
+   Set `UPLOAD_DIR` to a persistent disk location, `PUBLIC_BASE_URL` to the API's HTTPS origin, `SHARE_BASE_URL` to `https://transfer.tonicamacho.pro`, and `CORS_ORIGINS` to the frontend origins, for example `https://toncampui.github.io,https://transfer.tonicamacho.pro`.
 3. Install and start the API:
 
    ```sh
@@ -32,10 +32,10 @@ The API source is TypeScript under `src/server/`; the browser upload helper is i
 
 The frontend sends one `multipart/form-data` request to `POST /upload`, with the folder name in `folderName` and each file in a `files` field. The API streams files to disk, publishes the folder, and returns its `shareUrl` only after the upload succeeds. The interface shows an indeterminate upload status because Fetch does not expose upload progress. The server allows up to 100 files and 2 GiB per file, but the proxy or tunnel may impose a lower limit on the complete multipart request body.
 
-Opening a returned `/share/:token` link displays a responsive client-delivery gallery with the folder name, upload date, file count, total size, previews, and individual downloads. Raster images (AVIF, GIF, JPEG, PNG, and WebP) and MP4/WebM videos can be previewed inline; other formats remain downloadable without being rendered in the page.
+Opening a returned `https://transfer.tonicamacho.pro/:token` link displays a responsive client-delivery gallery with the folder name, upload date, file count, total size, previews, and individual downloads. The Cloudflare Worker forwards the 16-character token and its `/arxiu/` file routes to the API. Raster images (AVIF, GIF, JPEG, PNG, and WebP) and MP4/WebM videos can be previewed inline; other formats remain downloadable without being rendered in the page. Previously issued `/share/:token` links continue to work.
 
 The API also retains the chunked endpoints at `POST /api/transfers`, `PUT /api/transfers/:uploadId/files/:fileId/chunks/:chunkIndex`, and `POST /api/transfers/:uploadId/complete` for clients that need chunked uploads.
 
 Completed folders stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Incomplete uploads are removed after 24 hours.
 
-Share links are unguessable bearer links: anyone who has a link can download that folder. The API is rate-limited and accepts browser requests only from the configured CORS origins, but CORS is not authentication. Keep the Cloudflare hostname public only if you intend to accept public uploads.
+Share links are bearer links: anyone who has a link can download that folder. New short links use 16 random hexadecimal characters (64 bits); use a longer token format if your threat model requires more guessing resistance. The API is rate-limited and accepts browser requests only from the configured CORS origins, but CORS is not authentication. Keep the Cloudflare hostname public only if you intend to accept public uploads.
