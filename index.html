@@ -919,6 +919,35 @@
         margin-top: 8px;
       }
 
+      .status.is-uploading {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+
+      .status.is-uploading::before {
+        width: 12px;
+        height: 12px;
+        border: 2px solid rgba(189, 138, 234, 0.3);
+        border-top-color: #bd8aea;
+        border-radius: 50%;
+        animation: transfer-spin 750ms linear infinite;
+        content: "";
+      }
+
+      @keyframes transfer-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .status.is-uploading::before {
+          animation: none;
+        }
+      }
+
       .transfer-dialog {
         width: min(520px, calc(100vw - 32px));
         max-width: none;
@@ -1015,6 +1044,11 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         gap: 8px;
+      }
+
+      .dialog-link-label[hidden],
+      .dialog-link-row[hidden] {
+        display: none;
       }
 
       .copy-link {
@@ -1245,7 +1279,7 @@
 
     <script src="./config.js"></script>
     <script type="module">
-      import { pujarArxius, UPLOAD_ENDPOINT } from "./assets/upload.js";
+      import { pujarArxius } from "./assets/upload.js";
 
       const dropzone = document.querySelector("#dropzone");
       const fileInput = document.querySelector("#file-input");
@@ -1257,6 +1291,8 @@
       const transferDialog = document.querySelector("#transfer-dialog");
       const folderNameInput = document.querySelector("#folder-name");
       const dialogLink = document.querySelector("#dialog-link");
+      const dialogLinkLabel = document.querySelector("#dialog-link-label");
+      const dialogLinkRow = document.querySelector(".dialog-link-row");
       const copyLinkButton = document.querySelector("#copy-link");
       const dialogCopyStatus = document.querySelector("#dialog-copy-status");
       const selectedFiles = new Map();
@@ -1280,9 +1316,9 @@
           dropCopy: "Deixa anar els arxius aquí o selecciona'ls des del teu dispositiu.",
           choose: "Selecciona arxius",
           prepare: "Enviar",
-          dialogNotConfiguredKicker: "BACKEND NO CONFIGURAT",
-          dialogNotConfiguredTitle: "No s'han enviat els arxius",
-          dialogNotConfiguredMessage: "Has seleccionat {count}, però falta configurar l'adreça HTTPS de l'API Node.js. No s'ha pujat cap arxiu.",
+          dialogFailureKicker: "ENVIAMENT NO CONFIRMAT",
+          dialogFailureTitle: "No hem pogut confirmar l'enviament",
+          dialogFailureCaution: "Comprova si la carpeta ja s'ha creat abans de tornar-ho a provar, per evitar duplicats.",
           dialogSuccessKicker: "ENVIAMENT COMPLETAT",
           dialogSuccessTitle: "La carpeta ja està disponible",
           dialogSuccessMessage: "S'han pujat {count}. Comparteix aquest enllaç perquè els puguin descarregar.",
@@ -1294,9 +1330,9 @@
           copyManual: "No s'ha pogut copiar. Selecciona l'enllaç i copia'l manualment.",
           dialogClose: "Tanca",
           uploading: "Enviant arxius…",
-          uploadFailed: "No s'ha pogut completar la pujada. Torna-ho a provar.",
+          uploadFailed: "El servidor no ha confirmat l'enviament.",
           storageFull: "No hi ha prou espai lliure a la Raspberry per continuar.",
-          apiUnavailable: "No s'ha pogut connectar amb l'API de la Raspberry.",
+          apiUnavailable: "No s'ha pogut obtenir resposta de l'API de la Raspberry.",
           apiNotConfigured: "L'API no té configurada la seva adreça pública. No s'ha pujat cap arxiu.",
           removeFile: "Eliminar {name}",
           tooLargeOne: "1 arxiu supera el límit de 2 GB i no s'ha afegit.",
@@ -1321,9 +1357,9 @@
           dropCopy: "Suelta los archivos aquí o selecciónalos desde tu dispositivo.",
           choose: "Seleccionar archivos",
           prepare: "Enviar",
-          dialogNotConfiguredKicker: "API NO CONFIGURADA",
-          dialogNotConfiguredTitle: "Los archivos no se han enviado",
-          dialogNotConfiguredMessage: "Has seleccionado {count}, pero falta configurar la dirección HTTPS de la API Node.js. No se ha subido ningún archivo.",
+          dialogFailureKicker: "ENVÍO NO CONFIRMADO",
+          dialogFailureTitle: "No se pudo confirmar el envío",
+          dialogFailureCaution: "Comprueba si la carpeta ya se ha creado antes de volver a intentarlo para evitar duplicados.",
           dialogSuccessKicker: "ENVÍO COMPLETADO",
           dialogSuccessTitle: "La carpeta ya está disponible",
           dialogSuccessMessage: "Se han subido {count}. Comparte este enlace para que puedan descargarlos.",
@@ -1335,9 +1371,9 @@
           copyManual: "No se pudo copiar. Selecciona el enlace y cópialo manualmente.",
           dialogClose: "Cerrar",
           uploading: "Enviando archivos…",
-          uploadFailed: "No se pudo completar la subida. Inténtalo de nuevo.",
+          uploadFailed: "El servidor no ha confirmado el envío.",
           storageFull: "No hay suficiente espacio libre en la Raspberry para continuar.",
-          apiUnavailable: "No se pudo conectar con la API de la Raspberry.",
+          apiUnavailable: "No se pudo obtener respuesta de la API de la Raspberry.",
           apiNotConfigured: "La API no tiene configurada su dirección pública. No se ha subido ningún archivo.",
           removeFile: "Eliminar {name}",
           tooLargeOne: "1 archivo supera el límite de 2 GB y no se ha añadido.",
@@ -1362,9 +1398,9 @@
           dropCopy: "Drop files here or select them from your device.",
           choose: "Choose files",
           prepare: "Send",
-          dialogNotConfiguredKicker: "BACKEND NOT CONFIGURED",
-          dialogNotConfiguredTitle: "Your files haven't been sent",
-          dialogNotConfiguredMessage: "You've selected {count}, but the Node.js API's HTTPS address is not configured. No files have been uploaded.",
+          dialogFailureKicker: "TRANSFER NOT CONFIRMED",
+          dialogFailureTitle: "We couldn't confirm the transfer",
+          dialogFailureCaution: "Check whether the folder was created before trying again to avoid duplicate uploads.",
           dialogSuccessKicker: "TRANSFER COMPLETE",
           dialogSuccessTitle: "Your folder is ready",
           dialogSuccessMessage: "{count} uploaded. Share this link so others can download the files.",
@@ -1376,9 +1412,9 @@
           copyManual: "Couldn't copy. Select the link and copy it manually.",
           dialogClose: "Close",
           uploading: "Sending files…",
-          uploadFailed: "The upload couldn't be completed. Please try again.",
+          uploadFailed: "The server didn't confirm the transfer.",
           storageFull: "There isn't enough free space on the Raspberry Pi to continue.",
-          apiUnavailable: "Couldn't connect to the Raspberry Pi API.",
+          apiUnavailable: "No response could be confirmed from the Raspberry Pi API.",
           apiNotConfigured: "The API's public address isn't configured. No files have been uploaded.",
           removeFile: "Remove {name}",
           tooLargeOne: "1 file exceeds the 2 GB limit and wasn't added.",
@@ -1396,6 +1432,8 @@
       }
 
       function renderStatus() {
+        status.classList.toggle("is-uploading", statusState?.key === "uploading");
+        status.setAttribute("aria-busy", String(statusState?.key === "uploading"));
         if (!statusState) {
           status.textContent = "";
           return;
@@ -1442,15 +1480,18 @@
         const isSuccess = dialogDetails.state === "success";
         document.querySelector("#dialog-kicker").textContent = isSuccess
           ? text.dialogSuccessKicker
-          : text.dialogNotConfiguredKicker;
+          : text.dialogFailureKicker;
         document.querySelector("#dialog-title").textContent = isSuccess
           ? text.dialogSuccessTitle
-          : text.dialogNotConfiguredTitle;
+          : text.dialogFailureTitle;
         document.querySelector("#dialog-folder").textContent = text.dialogFolder.replace("{name}", dialogDetails.name);
-        document.querySelector("#dialog-message").textContent = (isSuccess
-          ? text.dialogSuccessMessage
-          : text.dialogNotConfiguredMessage).replace("{count}", countText);
-        document.querySelector("#dialog-link-label").textContent = text.dialogLinkLabel;
+        const message = isSuccess
+          ? text.dialogSuccessMessage.replace("{count}", countText)
+          : `${text[dialogDetails.errorKey] ?? text.uploadFailed} ${text.dialogFailureCaution}`;
+        document.querySelector("#dialog-message").textContent = message;
+        dialogLinkLabel.textContent = text.dialogLinkLabel;
+        dialogLinkLabel.hidden = !isSuccess;
+        dialogLinkRow.hidden = !isSuccess;
         dialogLink.value = isSuccess ? dialogDetails.shareUrl : "";
         dialogLink.disabled = !isSuccess;
         dialogLink.placeholder = isSuccess ? "" : text.dialogLinkPlaceholder;
@@ -1520,7 +1561,6 @@
           setStatus("uploading");
           const completed = await pujarArxius(files, folderName);
           const shareUrl = new URL(completed.shareUrl);
-          if (shareUrl.origin !== new URL(UPLOAD_ENDPOINT).origin) throw new Error("The API returned an unexpected share URL.");
 
           setStatus(null);
           dialogDetails = { state: "success", name: folderName, count: files.length, shareUrl: shareUrl.href };
@@ -1528,9 +1568,13 @@
           transferDialog.showModal();
         } catch (error) {
           console.error("Transfer upload failed.", error);
-          setStatus(error.status === 507 ? "storageFull" : error.status === 503
+          const errorKey = error.status === 507 ? "storageFull" : error.status === 503
             ? "apiNotConfigured"
-            : error instanceof TypeError ? "apiUnavailable" : "uploadFailed");
+            : error instanceof TypeError ? "apiUnavailable" : "uploadFailed";
+          setStatus(errorKey);
+          dialogDetails = { state: "failure", name: folderName, count: files.length, errorKey };
+          renderDialog();
+          transferDialog.showModal();
         } finally {
           isUploading = false;
           chooseButton.disabled = false;

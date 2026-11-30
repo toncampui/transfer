@@ -13,7 +13,7 @@ test("posts every selected file as multipart FormData under the files field", as
   const fetchRequest = async (url, options) => {
     capturedUrl = url;
     capturedOptions = options;
-    return new Response(JSON.stringify({ shareUrl: "https://api.transfer.tonicamacho.pro/share/example" }), {
+    return new Response(JSON.stringify({ shareUrl: "https://transfer.tonicamacho.pro/share/example" }), {
       status: 201,
       headers: { "Content-Type": "application/json" }
     });
@@ -28,7 +28,7 @@ test("posts every selected file as multipart FormData under the files field", as
   const uploadedFiles = capturedOptions.body.getAll("files");
   assert.deepEqual(uploadedFiles.map((file) => file.name), ["first.txt", "second.txt"]);
   assert.deepEqual(await Promise.all(uploadedFiles.map((file) => file.text())), ["first", "second"]);
-  assert.deepEqual(result, { shareUrl: "https://api.transfer.tonicamacho.pro/share/example" });
+  assert.deepEqual(result, { shareUrl: "https://transfer.tonicamacho.pro/share/example" });
 });
 
 test("reports the HTTP status when the upload API rejects a form", async () => {
