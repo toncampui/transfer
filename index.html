@@ -433,9 +433,30 @@
       .panel-footer {
         display: flex;
         align-items: center;
-        justify-content: flex-end;
+        justify-content: space-between;
         gap: 18px;
         margin-top: 19px;
+      }
+
+      .privacy-button {
+        padding: 8px 0;
+        border: 0;
+        background: transparent;
+        color: #b7a4c8;
+        font: inherit;
+        font-size: 11px;
+        text-align: left;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .privacy-button:hover {
+        color: #fff;
+      }
+
+      .privacy-button:focus-visible {
+        outline: 2px solid #a35ee2;
+        outline-offset: 3px;
       }
 
       .continue-button {
@@ -837,6 +858,48 @@
         padding: 28px;
       }
 
+      .privacy-copy {
+        display: grid;
+        gap: 12px;
+        color: #c3bdc9;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+
+      .privacy-copy p {
+        margin: 0;
+      }
+
+      .privacy-policy-link {
+        color: #d7b8f0;
+        font-size: 12px;
+        text-underline-offset: 3px;
+      }
+
+      .cookie-consent-message {
+        margin: 0;
+        color: #c3bdc9;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .cookie-consent-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 9px;
+        margin-top: 2px;
+      }
+
+      .cookie-dismiss {
+        border: 1px solid #51445d;
+        background: #201b25;
+        color: #d7b8f0;
+      }
+
+      .cookie-dismiss:hover {
+        background: #2a1c37;
+      }
+
       .dialog-mark {
         display: grid;
         width: 42px;
@@ -1103,6 +1166,7 @@
           <p class="status" id="status" role="status" aria-live="polite"></p>
 
           <div class="panel-footer">
+            <button class="privacy-button" id="privacy-open" type="button"></button>
             <button class="continue-button" id="continue-button" type="button" disabled>
               <span id="continue-label">Preparar carpeta</span>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1137,6 +1201,31 @@
         </div>
       </dialog>
 
+      <dialog class="transfer-dialog privacy-dialog" id="privacy-dialog" aria-labelledby="privacy-title" aria-describedby="privacy-copy">
+        <div class="dialog-content">
+          <p class="dialog-kicker" id="privacy-kicker"></p>
+          <h2 class="dialog-title" id="privacy-title"></h2>
+          <div class="privacy-copy" id="privacy-copy"></div>
+          <a class="privacy-policy-link" id="cookie-policy-link" target="_blank" rel="noopener"></a>
+          <div class="dialog-actions">
+            <button class="dialog-close" id="privacy-close" type="button"></button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog class="transfer-dialog cookie-consent-dialog" id="cookie-consent-dialog" aria-labelledby="cookie-consent-title" aria-describedby="cookie-consent-message">
+        <div class="dialog-content">
+          <p class="dialog-kicker" id="cookie-consent-kicker"></p>
+          <h2 class="dialog-title" id="cookie-consent-title"></h2>
+          <p class="cookie-consent-message" id="cookie-consent-message"></p>
+          <a class="privacy-policy-link" id="cookie-consent-policy-link" target="_blank" rel="noopener"></a>
+          <div class="cookie-consent-actions">
+            <button class="dialog-close cookie-dismiss" id="cookie-dismiss" type="button"></button>
+            <button class="dialog-close" id="cookie-accept" type="button"></button>
+          </div>
+        </div>
+      </dialog>
+
     </main>
 
     <script src="./config.js"></script>
@@ -1151,6 +1240,14 @@
       const chooseButton = document.querySelector("#choose-button");
       const status = document.querySelector("#status");
       const transferDialog = document.querySelector("#transfer-dialog");
+      const privacyDialog = document.querySelector("#privacy-dialog");
+      const privacyCopy = document.querySelector("#privacy-copy");
+      const privacyOpenButton = document.querySelector("#privacy-open");
+      const privacyCloseButton = document.querySelector("#privacy-close");
+      const cookieConsentDialog = document.querySelector("#cookie-consent-dialog");
+      const cookieConsentPolicyLink = document.querySelector("#cookie-consent-policy-link");
+      const cookieAcceptButton = document.querySelector("#cookie-accept");
+      const cookieDismissButton = document.querySelector("#cookie-dismiss");
       const folderNameInput = document.querySelector("#folder-name");
       const dialogLink = document.querySelector("#dialog-link");
       const dialogLinkLabel = document.querySelector("#dialog-link-label");
@@ -1201,7 +1298,25 @@
           removeFile: "Eliminar {name}",
           tooLargeOne: "1 arxiu supera el límit de 2 GB i no s'ha afegit.",
           tooLargeMany: "{count} arxius superen el límit de 2 GB i no s'han afegit.",
-          emptyFolder: "Escriu un nom per a la carpeta abans de continuar."
+          emptyFolder: "Escriu un nom per a la carpeta abans de continuar.",
+          privacyLink: "Privacitat i dades",
+          privacyKicker: "INFORMACIÓ DE PRIVACITAT",
+          privacyTitle: "Privacitat i dades",
+          privacyClose: "Tanca",
+          privacyCookiePolicy: "Consulta la informació completa sobre cookies.",
+          privacyParagraphs: [
+            "Servei: tonicamacho.pro. Contacte per a consultes o exercici de drets: info@tonicamacho.pro.",
+            "En pujar fitxers, es desen a info.txt l'adreça IP que rep l'API a través del proxy, el país aproximat que informa Cloudflare (si està disponible), el sistema operatiu inferit del navegador i l'idioma principal del navegador. No es desen el nom, el correu, el missatge ni la cadena completa del navegador. No es fa servir GPS ni un servei extern de geolocalització.",
+            "Aquestes metadades s'utilitzen per gestionar les transferències i protegir el servei contra abusos. L'adreça IP, el país, el sistema operatiu i l'idioma s'esborren automàticament de l'arxiu al cap de 30 dies.",
+            "Si les notificacions estan activades, el nom de la carpeta, els noms i les mides dels fitxers i l'enllaç de compartició s'envien per correu al responsable del servei.",
+            "Els fitxers, el token i la informació necessària per compartir-los es conserven fins que s'esborri manualment la carpeta de la compartició i la còpia d'arxiu. Qualsevol persona amb l'enllaç pot accedir als fitxers. Per demanar-ne la supressió, escriu a info@tonicamacho.pro i inclou l'enllaç o el token."
+          ],
+          cookieConsentKicker: "AVÍS DE COOKIES",
+          cookieConsentTitle: "Cookies i emmagatzematge local",
+          cookieConsentMessage: "No fem servir cookies d'analítica ni publicitat. Guardem l'idioma i l'estat d'aquest avís al navegador. Pots acceptar-lo o tancar-lo sense acceptar; consulta tots els detalls a la política de cookies.",
+          cookieConsentPolicy: "Veure tota la informació de cookies",
+          cookieAccept: "Acceptar",
+          cookieDismiss: "Tancar"
         },
         es: {
           title: "Transfer Files | tonicamacho.pro",
@@ -1244,7 +1359,25 @@
           removeFile: "Eliminar {name}",
           tooLargeOne: "1 archivo supera el límite de 2 GB y no se ha añadido.",
           tooLargeMany: "{count} archivos superan el límite de 2 GB y no se han añadido.",
-          emptyFolder: "Escribe un nombre para la carpeta antes de continuar."
+          emptyFolder: "Escribe un nombre para la carpeta antes de continuar.",
+          privacyLink: "Privacidad y datos",
+          privacyKicker: "INFORMACIÓN DE PRIVACIDAD",
+          privacyTitle: "Privacidad y datos",
+          privacyClose: "Cerrar",
+          privacyCookiePolicy: "Consulta toda la información sobre cookies.",
+          privacyParagraphs: [
+            "Servicio: tonicamacho.pro. Contacto para consultas o para ejercer derechos: info@tonicamacho.pro.",
+            "Al subir archivos, info.txt guarda la dirección IP que recibe la API a través del proxy, el país aproximado que informa Cloudflare (si está disponible), el sistema operativo inferido del navegador y el idioma principal del navegador. No se guardan el nombre, el correo, el mensaje ni la cadena completa del navegador. No se usa GPS ni un servicio externo de geolocalización.",
+            "Estos metadatos se usan para gestionar las transferencias y proteger el servicio frente a abusos. La dirección IP, el país, el sistema operativo y el idioma se eliminan automáticamente del archivo al cabo de 30 días.",
+            "Si las notificaciones están activadas, el nombre de la carpeta, los nombres y tamaños de los archivos y el enlace para compartir se envían por correo al responsable del servicio.",
+            "Los archivos, el token y la información necesaria para compartirlos se conservan hasta que se eliminen manualmente la carpeta compartida y la copia de archivo. Cualquier persona con el enlace puede acceder a los archivos. Para solicitar su eliminación, escribe a info@tonicamacho.pro e incluye el enlace o el token."
+          ],
+          cookieConsentKicker: "AVISO DE COOKIES",
+          cookieConsentTitle: "Cookies y almacenamiento local",
+          cookieConsentMessage: "No usamos cookies de analítica ni publicidad. Guardamos el idioma y el estado de este aviso en el navegador. Puedes aceptarlo o cerrarlo sin aceptar; consulta todos los detalles en la política de cookies.",
+          cookieConsentPolicy: "Ver toda la información sobre cookies",
+          cookieAccept: "Aceptar",
+          cookieDismiss: "Cerrar"
         },
         en: {
           title: "Transfer Files | tonicamacho.pro",
@@ -1287,7 +1420,25 @@
           removeFile: "Remove {name}",
           tooLargeOne: "1 file exceeds the 2 GB limit and wasn't added.",
           tooLargeMany: "{count} files exceed the 2 GB limit and weren't added.",
-          emptyFolder: "Enter a folder name before continuing."
+          emptyFolder: "Enter a folder name before continuing.",
+          privacyLink: "Privacy and data",
+          privacyKicker: "PRIVACY INFORMATION",
+          privacyTitle: "Privacy and data",
+          privacyClose: "Close",
+          privacyCookiePolicy: "Read the full cookie information.",
+          privacyParagraphs: [
+            "Service: tonicamacho.pro. Contact for questions or privacy requests: info@tonicamacho.pro.",
+            "When files are uploaded, info.txt stores the IP address received by the API through its proxy, the approximate country reported by Cloudflare (if available), the operating system inferred from the browser, and the browser's primary language. Name, email, message, and the full browser user-agent string are not stored. No GPS or external geolocation service is used.",
+            "This metadata is used to manage transfers and protect the service from abuse. The IP address, country, operating system, and language are automatically removed from the archive after 30 days.",
+            "If notifications are enabled, the folder name, file names and sizes, and share link are emailed to the service operator.",
+            "Files, the share token, and the information needed to share them are kept until the share folder and its archive copy are manually deleted. Anyone with the link can access the files. To request deletion, email info@tonicamacho.pro and include the link or token."
+          ],
+          cookieConsentKicker: "COOKIE NOTICE",
+          cookieConsentTitle: "Cookies and local storage",
+          cookieConsentMessage: "We don't use analytics or advertising cookies. We store the language and this notice's status in your browser. You can accept or close this notice without accepting; see the cookie policy for full details.",
+          cookieConsentPolicy: "Read the full cookie information",
+          cookieAccept: "Accept",
+          cookieDismiss: "Close"
         }
       };
       const languageNames = { ca: "Català", es: "Español", en: "English" };
@@ -1377,6 +1528,34 @@
         document.querySelector("#dialog-close").textContent = text.dialogClose;
       }
 
+      function renderPrivacyNotice() {
+        const text = translations[currentLanguage];
+        privacyOpenButton.textContent = text.privacyLink;
+        privacyOpenButton.setAttribute("aria-label", text.privacyLink);
+        document.querySelector("#privacy-kicker").textContent = text.privacyKicker;
+        document.querySelector("#privacy-title").textContent = text.privacyTitle;
+        privacyCloseButton.textContent = text.privacyClose;
+        const policyLink = document.querySelector("#cookie-policy-link");
+        policyLink.href = `./cookies.html?lang=${currentLanguage}`;
+        policyLink.textContent = text.privacyCookiePolicy;
+        privacyCopy.replaceChildren(...text.privacyParagraphs.map((content) => {
+          const paragraph = document.createElement("p");
+          paragraph.textContent = content;
+          return paragraph;
+        }));
+      }
+
+      function renderCookieConsent() {
+        const text = translations[currentLanguage];
+        document.querySelector("#cookie-consent-kicker").textContent = text.cookieConsentKicker;
+        document.querySelector("#cookie-consent-title").textContent = text.cookieConsentTitle;
+        document.querySelector("#cookie-consent-message").textContent = text.cookieConsentMessage;
+        cookieConsentPolicyLink.href = `./cookies.html?lang=${currentLanguage}`;
+        cookieConsentPolicyLink.textContent = text.cookieConsentPolicy;
+        cookieDismissButton.textContent = text.cookieDismiss;
+        cookieAcceptButton.textContent = text.cookieAccept;
+      }
+
       function setLanguage(language) {
         if (!translations[language]) return;
 
@@ -1416,6 +1595,8 @@
         renderFiles();
         renderStatus();
         renderDialog();
+        renderPrivacyNotice();
+        renderCookieConsent();
       }
 
       async function sendTransfer() {
@@ -1605,6 +1786,34 @@
       continueButton.addEventListener("click", sendTransfer);
 
       document.querySelector("#dialog-close").addEventListener("click", () => transferDialog.close());
+      privacyOpenButton.addEventListener("click", () => privacyDialog.showModal());
+      privacyCloseButton.addEventListener("click", () => privacyDialog.close());
+      const markCookieNoticeDismissed = () => {
+        try {
+          sessionStorage.setItem("transfer-cookie-notice-dismissed", "true");
+        } catch {}
+      };
+      cookieDismissButton.addEventListener("click", () => {
+        markCookieNoticeDismissed();
+        cookieConsentDialog.close();
+      });
+      cookieAcceptButton.addEventListener("click", () => {
+        try {
+          localStorage.setItem("transfer-cookie-notice-accepted", "true");
+          sessionStorage.removeItem("transfer-cookie-notice-dismissed");
+        } catch {}
+        cookieConsentDialog.close();
+      });
+      cookieConsentDialog.addEventListener("cancel", markCookieNoticeDismissed);
+      privacyDialog.addEventListener("click", (event) => {
+        if (event.target === privacyDialog) privacyDialog.close();
+      });
+      cookieConsentDialog.addEventListener("click", (event) => {
+        if (event.target === cookieConsentDialog) {
+          markCookieNoticeDismissed();
+          cookieConsentDialog.close();
+        }
+      });
       copyLinkButton.addEventListener("click", async () => {
         try {
           await navigator.clipboard.writeText(dialogLink.value);
@@ -1631,6 +1840,13 @@
         initialLanguage = translations[browserLanguage] ? browserLanguage : "en";
       }
       setLanguage(initialLanguage);
+      let cookieNoticeAccepted = false;
+      let cookieNoticeDismissed = false;
+      try {
+        cookieNoticeAccepted = localStorage.getItem("transfer-cookie-notice-accepted") === "true";
+        cookieNoticeDismissed = sessionStorage.getItem("transfer-cookie-notice-dismissed") === "true";
+      } catch {}
+      if (!cookieNoticeAccepted && !cookieNoticeDismissed) cookieConsentDialog.showModal();
     </script>
   </body>
 </html>

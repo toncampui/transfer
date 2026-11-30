@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import { cleanIncompleteUploads, createApp } from "../dist/server/app.js";
+import { cleanArchiveMetadata, cleanIncompleteUploads, createApp } from "../dist/server/app.js";
 
 const activeServers = [];
 const temporaryDirectories = [];
@@ -40,10 +40,10 @@ async function withApi(options, callback) {
   await callback(`http://127.0.0.1:${port}`, storageDirectory);
 }
 
-async function createTransfer(baseUrl, files, folderName = "Test folder") {
+async function createTransfer(baseUrl, files, folderName = "Test folder", headers = {}) {
   return fetch(`${baseUrl}/api/transfers`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify({ folderName, files })
   });
 }
@@ -72,7 +72,17 @@ test("accepts multipart files and returns a downloadable share link", async () =
     formData.append("files", new Blob(["data"]), "../notes.txt");
     formData.append("files", new Blob([]), "empty.bin");
 
-    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    const response = await fetch(`${baseUrl}/upload`, {
+      method: "POST",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept-Language": "ca-ES,ca;q=0.9,en;q=0.8",
+        "CF-IPCountry": "ES",
+        "CF-Connecting-IP": "198.51.100.24",
+        "X-Forwarded-For": "192.0.2.65"
+      },
+      body: formData
+    });
     assert.equal(response.status, 201);
     const { shareUrl, notificationSent } = await response.json();
     assert.match(shareUrl, /^https:\/\/files\.example\.test\/[a-f0-9]{16}$/);
@@ -100,10 +110,11 @@ test("accepts multipart files and returns a downloadable share link", async () =
     const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
     assert.match(info, new RegExp(`Token: ${token}`));
     assert.match(info, /Data: \d{4}-\d{2}-\d{2}T/);
-    assert.match(info, /Nom: Ada Lovelace/);
-    assert.match(info, /Correu: ada@example\.test/);
-    assert.match(info, /Missatge: The final files are ready\./);
-    assert.match(info, /- reference: project-42/);
+    assert.match(info, /Adreça IP: 198\.51\.100\.24/);
+    assert.match(info, /País aproximat \(sense GPS\): ES/);
+    assert.match(info, /Sistema operatiu: Windows/);
+    assert.match(info, /Idioma del navegador: ca-ES/);
+    assert.doesNotMatch(info, /Ada Lovelace|ada@example\.test|final files are ready|project-42|Camps del formulari|Enviador/);
     assert.match(info, /- notes\.txt \(4 bytes\)/);
     assert.match(info, /- empty\.bin \(0 bytes\)/);
     assert.deepEqual(
@@ -310,7 +321,12 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     const creation = await createTransfer(baseUrl, [
       { name: "../../<unsafe>.txt", size: 6 },
       { name: "empty.bin", size: 0 }
-    ], "<Summer & friends>");
+    ], "<Summer & friends>", {
+      "User-Agent": "Mozilla/5.0 (Android 13; Mobile)",
+      "Accept-Language": "es-ES,es;q=0.9",
+      "CF-IPCountry": "FR",
+      "X-Forwarded-For": "203.0.113.8"
+    });
     assert.equal(creation.status, 201);
     const plan = await creation.json();
     assert.equal(plan.chunkSize, 4);
@@ -340,6 +356,11 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0].folderName, "<Summer & friends>");
     assert.equal(notifications[0].files.length, 2);
+    const completedMetadata = JSON.parse(await readFile(
+      path.join(storageDirectory, "shares", new URL(shareUrl).pathname.slice(1), "upload.json"),
+      "utf8"
+    ));
+    assert.equal("clientMetadata" in completedMetadata, false);
 
     const token = new URL(shareUrl).pathname.slice(1);
     const archiveEntries = (await readdir(storageDirectory, { withFileTypes: true })).filter((entry) =>
@@ -351,7 +372,10 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(await readFile(path.join(archiveDirectory, "empty.bin"), "utf8"), "");
     const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
     assert.match(info, new RegExp(`Token: ${token}`));
-    assert.match(info, /- folderName: <Summer & friends>/);
+    assert.match(info, /Adreça IP: 203\.0\.113\.8/);
+    assert.match(info, /País aproximat \(sense GPS\): FR/);
+    assert.match(info, /Sistema operatiu: Android/);
+    assert.match(info, /Idioma del navegador: es-ES/);
     assert.match(info, /- <unsafe>\.txt \(6 bytes\)/);
 
     const sharePage = await fetch(`${baseUrl}/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });
@@ -422,4 +446,62 @@ test("removes stale and malformed incomplete upload directories", async () => {
   const remaining = await readdir(incomingDirectory);
   assert.deepEqual(remaining, [activeId]);
   assert.equal(JSON.parse(await readFile(path.join(incomingDirectory, activeId, "upload.json"), "utf8")).updatedAt, 1000);
+});
+
+test("redacts sender fields and expires technical metadata after 30 days", async () => {
+  const storageDirectory = await mkdtemp(path.join(os.tmpdir(), "transfer-archive-cleanup-"));
+  temporaryDirectories.push(storageDirectory);
+  const now = Date.now();
+  const oldDirectory = path.join(storageDirectory, "old-archive");
+  const recentDirectory = path.join(storageDirectory, "recent-archive");
+  const legacyDirectory = path.join(storageDirectory, "legacy-archive");
+  await Promise.all([oldDirectory, recentDirectory, legacyDirectory].map((directory) =>
+    mkdir(directory, { recursive: true })
+  ));
+
+  const createInfo = (createdAt) => [
+    "Carpeta: Test",
+    "Token: aaaaaaaaaaaaaaaa",
+    `Data: ${new Date(createdAt).toISOString()}`,
+    "",
+    "Metadades tècniques del client (retenció: 30 dies):",
+    "Adreça IP: 198.51.100.24",
+    "País aproximat (sense GPS): ES",
+    "Sistema operatiu: Windows",
+    "Idioma del navegador: ca-ES",
+    "",
+    "Fitxers:",
+    "- file.txt (4 bytes)",
+    ""
+  ].join("\n");
+  await writeFile(path.join(oldDirectory, "info.txt"), createInfo(now - 30 * 24 * 60 * 60 * 1000));
+  await writeFile(path.join(recentDirectory, "info.txt"), createInfo(now - 29 * 24 * 60 * 60 * 1000));
+  await writeFile(path.join(legacyDirectory, "info.txt"), [
+    "Carpeta: Legacy",
+    "Token: bbbbbbbbbbbbbbbb",
+    `Data: ${new Date(now).toISOString()}`,
+    "",
+    "Enviador:",
+    "Nom: Ada Lovelace",
+    "Correu: ada@example.test",
+    "Missatge: private message",
+    "",
+    "Camps del formulari:",
+    "- email: ada@example.test",
+    "",
+    "Fitxers:",
+    "- old.txt (3 bytes)",
+    ""
+  ].join("\n"));
+
+  await cleanArchiveMetadata(storageDirectory, now);
+
+  const expiredInfo = await readFile(path.join(oldDirectory, "info.txt"), "utf8");
+  assert.doesNotMatch(expiredInfo, /198\.51\.100\.24|País aproximat|Sistema operatiu|Idioma del navegador/);
+  assert.match(expiredInfo, /- file\.txt \(4 bytes\)/);
+  const recentInfo = await readFile(path.join(recentDirectory, "info.txt"), "utf8");
+  assert.match(recentInfo, /Adreça IP: 198\.51\.100\.24/);
+  const legacyInfo = await readFile(path.join(legacyDirectory, "info.txt"), "utf8");
+  assert.doesNotMatch(legacyInfo, /Ada Lovelace|ada@example\.test|private message|Enviador|Camps del formulari/);
+  assert.match(legacyInfo, /- old\.txt \(3 bytes\)/);
 });

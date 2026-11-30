@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { appendFile, copyFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -28,6 +29,13 @@ interface ShareFile {
   size: number;
 }
 
+interface UploadClientMetadata {
+  ipAddress: string;
+  country: string;
+  operatingSystem: string;
+  browserLanguage: string;
+}
+
 interface UploadMetadata {
   uploadId: string;
   token: string;
@@ -35,6 +43,7 @@ interface UploadMetadata {
   createdAt: number;
   updatedAt: number;
   files: UploadFile[];
+  clientMetadata?: UploadClientMetadata;
 }
 
 interface ShareManifest {
@@ -61,6 +70,9 @@ const DEFAULT_MIN_FREE_BYTES = 1024 * 1024 * 1024;
 const MAX_FILES_PER_TRANSFER = 100;
 const MAX_FORM_FIELDS = 20;
 const INCOMPLETE_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+const CLIENT_METADATA_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const CLIENT_METADATA_HEADING = "Metadades tècniques del client (retenció: 30 dies):";
+const FILES_HEADING = "Fitxers:";
 
 class HttpError extends Error {
   readonly status: number;
@@ -95,6 +107,37 @@ function sanitizedFileName(name: string): string {
 
 function sanitizedFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60);
+}
+
+function getOperatingSystem(userAgent: string): string {
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return "iOS";
+  if (/Android/i.test(userAgent)) return "Android";
+  if (/CrOS/i.test(userAgent)) return "ChromeOS";
+  if (/Windows NT/i.test(userAgent)) return "Windows";
+  if (/Macintosh|Mac OS X/i.test(userAgent)) return "macOS";
+  if (/Linux/i.test(userAgent)) return "Linux";
+  return "No disponible";
+}
+
+function getUploadClientMetadata(request: express.Request): UploadClientMetadata {
+  const cloudflareClientIp = request.get("cf-connecting-ip")?.trim();
+  const forwardedIp = request.ip || request.socket.remoteAddress || "";
+  const countryHeader = request.get("cf-ipcountry")?.trim().toUpperCase();
+  const country = countryHeader && /^[A-Z]{2}$/.test(countryHeader) && countryHeader !== "XX"
+    ? countryHeader
+    : "No disponible";
+  const languageHeader = request.get("accept-language")?.split(",")[0]?.split(";")[0]?.trim();
+  const browserLanguage = languageHeader && /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/.test(languageHeader)
+    ? languageHeader
+    : "No disponible";
+  return {
+    ipAddress: cloudflareClientIp && isIP(cloudflareClientIp)
+      ? cloudflareClientIp
+      : isIP(forwardedIp) ? forwardedIp : "No disponible",
+    country,
+    operatingSystem: getOperatingSystem(request.get("user-agent") ?? ""),
+    browserLanguage
+  };
 }
 
 function sanitizedArchiveFolderName(name: string): string {
@@ -139,7 +182,7 @@ async function createUploadArchive(
   createdAt: number,
   token: string,
   files: ShareFile[],
-  formFields: Record<string, string[]>,
+  clientMetadata: UploadClientMetadata,
   minimumFreeBytes: number,
   getAvailableBytes: () => Promise<number>
 ): Promise<string> {
@@ -173,13 +216,6 @@ async function createUploadArchive(
     const failedCopy = copyResults.find((result) => result.status === "rejected");
     if (failedCopy?.status === "rejected") throw failedCopy.reason;
 
-    const fieldValue = (...names: string[]): string =>
-      names.map((name) => formFields[name]?.[0]).find((value) => value?.trim()) ?? "No indicat";
-    const safeInfoText = (value: string): string =>
-      value.replace(/\r/g, "\\r").replace(/\n/g, "\\n");
-    const fieldLines = Object.entries(formFields).flatMap(([name, values]) =>
-      values.map((value) => `- ${safeInfoText(name)}: ${safeInfoText(value)}`)
-    );
     const fileLines = archivedFiles.map((file) =>
       `- ${file.name} (${file.size} bytes)${file.archivedName === file.name ? "" : ` [desat com ${file.archivedName}]`}`
     );
@@ -188,15 +224,13 @@ async function createUploadArchive(
       `Token: ${token}`,
       `Data: ${new Date(createdAt).toISOString()}`,
       "",
-      "Enviador:",
-      `Nom: ${safeInfoText(fieldValue("name", "senderName"))}`,
-      `Correu: ${safeInfoText(fieldValue("email", "senderEmail"))}`,
-      `Missatge: ${safeInfoText(fieldValue("message"))}`,
+      CLIENT_METADATA_HEADING,
+      `Adreça IP: ${clientMetadata.ipAddress}`,
+      `País aproximat (sense GPS): ${clientMetadata.country}`,
+      `Sistema operatiu: ${clientMetadata.operatingSystem}`,
+      `Idioma del navegador: ${clientMetadata.browserLanguage}`,
       "",
-      "Camps del formulari:",
-      ...(fieldLines.length ? fieldLines : ["- Cap"]),
-      "",
-      "Fitxers:",
+      FILES_HEADING,
       ...fileLines
     ].join("\n");
     await writeFile(path.join(archiveDirectory, "info.txt"), `${info}\n`, { mode: 0o600 });
@@ -482,6 +516,12 @@ async function writeJsonAtomically(filePath: string, value: unknown): Promise<vo
   await rename(temporaryPath, filePath);
 }
 
+async function writeTextAtomically(filePath: string, value: string): Promise<void> {
+  const temporaryPath = `${filePath}.${randomHex(6)}.tmp`;
+  await writeFile(temporaryPath, value, { mode: 0o600 });
+  await rename(temporaryPath, filePath);
+}
+
 function parseInteger(value: string | number | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback;
@@ -507,6 +547,14 @@ function isUploadFile(value: unknown): value is UploadFile {
     value.receivedChunks <= value.chunkCount;
 }
 
+function isUploadClientMetadata(value: unknown): value is UploadClientMetadata {
+  return isRecord(value) &&
+    typeof value.ipAddress === "string" &&
+    typeof value.country === "string" &&
+    typeof value.operatingSystem === "string" &&
+    typeof value.browserLanguage === "string";
+}
+
 function isUploadMetadata(value: unknown): value is UploadMetadata {
   return isRecord(value) &&
     typeof value.uploadId === "string" &&
@@ -518,7 +566,8 @@ function isUploadMetadata(value: unknown): value is UploadMetadata {
     typeof value.updatedAt === "number" &&
     Number.isFinite(value.updatedAt) &&
     Array.isArray(value.files) &&
-    value.files.every(isUploadFile);
+    value.files.every(isUploadFile) &&
+    (!("clientMetadata" in value) || isUploadClientMetadata(value.clientMetadata));
 }
 
 function isShareFile(value: unknown): value is ShareFile {
@@ -620,6 +669,45 @@ export async function cleanIncompleteUploads(storageDirectory: string, now = Dat
     if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt) || now - updatedAt > INCOMPLETE_UPLOAD_TTL_MS) {
       await rm(uploadDirectory, { recursive: true, force: true });
     }
+  }
+}
+
+export async function cleanArchiveMetadata(storageDirectory: string, now = Date.now()): Promise<void> {
+  const entries = await readdir(storageDirectory, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === "shares" || entry.name.startsWith(".")) continue;
+    const infoPath = path.join(storageDirectory, entry.name, "info.txt");
+    let info: string;
+    try {
+      info = await readFile(infoPath, "utf8");
+    } catch (error) {
+      if (hasErrorCode(error, "ENOENT")) continue;
+      throw error;
+    }
+
+    let updatedInfo = info;
+    const legacySenderStart = updatedInfo.indexOf("\nEnviador:\n");
+    const filesHeading = updatedInfo.indexOf(`\n${FILES_HEADING}\n`, legacySenderStart);
+    if (legacySenderStart !== -1 && filesHeading > legacySenderStart) {
+      updatedInfo = `${updatedInfo.slice(0, legacySenderStart)}\nDades identificatives de l'enviador: no recollides.${updatedInfo.slice(filesHeading)}`;
+    }
+
+    const metadataHeading = `\n${CLIENT_METADATA_HEADING}\n`;
+    const metadataStart = updatedInfo.indexOf(metadataHeading);
+    if (metadataStart !== -1) {
+      const metadataFilesHeading = updatedInfo.indexOf(`\n${FILES_HEADING}\n`, metadataStart);
+      const createdAtValue = /^Data: ([^\r\n]+)$/m.exec(updatedInfo)?.[1];
+      const createdAt = createdAtValue ? Date.parse(createdAtValue) : Number.NaN;
+      if (metadataFilesHeading === -1 || !Number.isFinite(createdAt)) {
+        throw new Error(`Archive metadata in ${entry.name} is malformed.`);
+      }
+      if (now - createdAt >= CLIENT_METADATA_RETENTION_MS) {
+        updatedInfo = `${updatedInfo.slice(0, metadataStart)}${updatedInfo.slice(metadataFilesHeading)}`;
+      }
+    }
+
+    if (updatedInfo !== info) await writeTextAtomically(infoPath, updatedInfo);
   }
 }
 
@@ -796,7 +884,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       const files: ShareFile[] = [];
       const fileTasks: Promise<void>[] = [];
       let folderName = "Transfer";
-      const formFields: Record<string, string[]> = {};
       let uploadError: Error | undefined;
       const parser = busboy({
         headers: request.headers,
@@ -818,7 +905,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
           rejectUpload(new HttpError(400, "A multipart field exceeds the configured size limit."));
           return;
         }
-        (formFields[fieldName] ??= []).push(value);
         if (fieldName !== "folderName") return;
         folderName = sanitizedFolderName(value) || "Transfer";
       });
@@ -872,7 +958,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         createdAt,
         token,
         files,
-        formFields,
+        getUploadClientMetadata(request),
         minimumFreeBytes,
         getAvailableBytes
       ));
@@ -946,7 +1032,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         folderName,
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        files
+        files,
+        clientMetadata: getUploadClientMetadata(request)
       };
       for (const file of files) {
         if (file.size === 0) {
@@ -1077,6 +1164,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
           createdAt,
           files: metadata.files.map(({ id, name, size }) => ({ id, name, size }))
         };
+        const clientMetadata = metadata.clientMetadata ?? getUploadClientMetadata(request);
         const archiveDirectory = await createUploadArchive(
           storageDirectory,
           path.join(uploadDirectory, "files"),
@@ -1084,11 +1172,13 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
           createdAt,
           shareToken,
           manifest.files,
-          { folderName: [metadata.folderName] },
+          clientMetadata,
           minimumFreeBytes,
           getAvailableBytes
         );
         try {
+          delete metadata.clientMetadata;
+          await writeJsonAtomically(metadataPath, metadata);
           await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
           await rename(uploadDirectory, shareDirectory);
         } catch (error) {
