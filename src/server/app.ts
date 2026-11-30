@@ -609,23 +609,27 @@ function parseShareManifest(serialized: string): ShareManifest {
 }
 
 async function resolveShareManifest(
-  sharesDirectory: string,
+  storageDirectory: string,
+  legacySharesDirectory: string,
   token: unknown
 ): Promise<{ shareDirectory: string; manifest: ShareManifest }> {
   if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
 
-  const shareDirectory = path.join(sharesDirectory, token);
-  try {
-    const manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
-    return { shareDirectory, manifest };
-  } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Folder not found.");
-    throw error;
+  for (const baseDirectory of [storageDirectory, legacySharesDirectory]) {
+    const shareDirectory = path.join(baseDirectory, token);
+    try {
+      const manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
+      return { shareDirectory, manifest };
+    } catch (error) {
+      if (!hasErrorCode(error, "ENOENT")) throw error;
+    }
   }
+  throw new HttpError(404, "Folder not found.");
 }
 
 async function resolveShareFile(
-  sharesDirectory: string,
+  storageDirectory: string,
+  legacySharesDirectory: string,
   token: unknown,
   fileId: unknown
 ): Promise<{ shareDirectory: string; file: ShareFile }> {
@@ -633,7 +637,7 @@ async function resolveShareFile(
     throw new HttpError(404, "File not found.");
   }
 
-  const { shareDirectory, manifest } = await resolveShareManifest(sharesDirectory, token);
+  const { shareDirectory, manifest } = await resolveShareManifest(storageDirectory, legacySharesDirectory, token);
   const file = manifest.files.find((entry) => entry.id === fileId);
   if (!file) throw new HttpError(404, "File not found.");
   return { shareDirectory, file };
@@ -721,7 +725,7 @@ export async function cleanArchiveMetadata(storageDirectory: string, now = Date.
 export function createApp(options: CreateAppOptions = {}): express.Express {
   const storageDirectory = path.resolve(options.storageDirectory ?? process.env.UPLOAD_DIR ?? "./data/uploads");
   const incomingDirectory = path.join(storageDirectory, ".incoming");
-  const sharesDirectory = path.join(storageDirectory, "shares");
+  const legacySharesDirectory = path.join(storageDirectory, "shares");
   const publicBaseUrl = (options.publicBaseUrl ?? process.env.PUBLIC_BASE_URL ?? "").replace(/\/+$/, "");
   const shareBaseUrl = (options.shareBaseUrl ?? process.env.SHARE_BASE_URL ?? publicBaseUrl).replace(/\/+$/, "");
   const corsOrigins = options.corsOrigins ?? (process.env.CORS_ORIGINS ?? "https://toncampui.github.io")
@@ -735,6 +739,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   if (chunkSizeBytes < 1 || chunkSizeBytes > DEFAULT_CHUNK_SIZE) {
     throw new Error(`Chunk size must be between 1 byte and ${DEFAULT_CHUNK_SIZE} bytes.`);
   }
+
   if (publicBaseUrl && !shareBaseUrl) {
     throw new Error("SHARE_BASE_URL must be configured when PUBLIC_BASE_URL is set.");
   }
@@ -868,7 +873,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       }
 
       await mkdir(incomingDirectory, { recursive: true });
-      await mkdir(sharesDirectory, { recursive: true });
       if (await getAvailableBytes() < minimumFreeBytes) {
         throw new HttpError(507, "The storage device is below its free-space reserve.");
       }
@@ -971,7 +975,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       ));
       try {
         await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
-        await rename(uploadDirectory, path.join(sharesDirectory, token));
+        await rename(uploadDirectory, path.join(storageDirectory, token));
       } catch (error) {
         await rm(archiveDirectory, { recursive: true, force: true });
         throw error;
@@ -1024,7 +1028,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       });
 
       await mkdir(incomingDirectory, { recursive: true });
-      await mkdir(sharesDirectory, { recursive: true });
       if (await getAvailableBytes() < minimumFreeBytes) {
         throw new HttpError(507, "The storage device is below its free-space reserve.");
       }
@@ -1163,8 +1166,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         }
 
         const shareToken = isShortShareToken(metadata.token) ? metadata.token : randomHex(8);
-        const shareDirectory = path.join(sharesDirectory, shareToken);
-        await mkdir(sharesDirectory, { recursive: true });
+        const shareDirectory = path.join(storageDirectory, shareToken);
         const createdAt = Date.now();
         const manifest = {
           folderName: metadata.folderName,
@@ -1207,7 +1209,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     try {
       const token = request.params.token;
       if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
-      const { manifest } = await resolveShareManifest(sharesDirectory, token);
+      const { manifest } = await resolveShareManifest(storageDirectory, legacySharesDirectory, token);
       const queryLanguage = typeof request.query.lang === "string"
         ? request.query.lang.toLowerCase()
         : undefined;
@@ -1238,7 +1240,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const sendSharePreview: express.RequestHandler = async (request, response, next) => {
     try {
       const { shareDirectory, file } = await resolveShareFile(
-        sharesDirectory,
+        storageDirectory,
+        legacySharesDirectory,
         request.params.token,
         request.params.fileId
       );
@@ -1263,7 +1266,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const sendShareFile: express.RequestHandler = async (request, response, next) => {
     try {
       const { shareDirectory, file } = await resolveShareFile(
-        sharesDirectory,
+        storageDirectory,
+        legacySharesDirectory,
         request.params.token,
         request.params.fileId
       );

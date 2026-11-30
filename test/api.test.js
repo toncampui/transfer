@@ -117,8 +117,9 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.doesNotMatch(info, /Ada Lovelace|ada@example\.test|final files are ready|project-42|Camps del formulari|Enviador/);
     assert.match(info, /- notes\.txt \(4 bytes\)/);
     assert.match(info, /- empty\.bin \(0 bytes\)/);
+    await assert.rejects(readdir(path.join(storageDirectory, "shares")), { code: "ENOENT" });
     assert.deepEqual(
-      (await readdir(path.join(storageDirectory, "shares", token))).sort(),
+      (await readdir(path.join(storageDirectory, token))).sort(),
       ["files", "manifest.json", "upload.json"]
     );
 
@@ -328,6 +329,7 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
       "X-Forwarded-For": "203.0.113.8"
     });
     assert.equal(creation.status, 201);
+    await assert.rejects(readdir(path.join(storageDirectory, "shares")), { code: "ENOENT" });
     const plan = await creation.json();
     assert.equal(plan.chunkSize, 4);
     assert.equal("shareUrl" in plan, false);
@@ -356,8 +358,9 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0].folderName, "<Summer & friends>");
     assert.equal(notifications[0].files.length, 2);
+    await assert.rejects(readdir(path.join(storageDirectory, "shares")), { code: "ENOENT" });
     const completedMetadata = JSON.parse(await readFile(
-      path.join(storageDirectory, "shares", new URL(shareUrl).pathname.slice(1), "upload.json"),
+      path.join(storageDirectory, new URL(shareUrl).pathname.slice(1), "upload.json"),
       "utf8"
     ));
     assert.equal("clientMetadata" in completedMetadata, false);
