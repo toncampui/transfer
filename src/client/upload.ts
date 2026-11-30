@@ -50,10 +50,15 @@ export async function pujarArxius(
   if (isRecord(result) && result.ok === false) {
     throw new Error(typeof result.error === "string" ? result.error : "El servidor no ha confirmat l'enviament.");
   }
-  if (!isUploadResponse(result)) {
-    throw new Error("El servidor no ha confirmat l'enllaç de la carpeta.");
+  if (isUploadResponse(result)) {
+    return result;
   }
-  return result;
+  if (isRecord(result) && result.ok === true) {
+    return {
+      shareUrl: `${API_BASE_URL}/upload`
+    };
+  }
+  throw new Error("El servidor no ha confirmat l'enllaç de la carpeta.");
 }
 
 async function createApiError(response: Response): Promise<UploadError> {
