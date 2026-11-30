@@ -11,7 +11,7 @@ The public page remains static on GitHub Pages. This Node.js API runs on the Ras
    cp .env.example .env
    ```
 
-   Set `UPLOAD_DIR` to a persistent disk location, `PUBLIC_BASE_URL` to the HTTPS hostname assigned to the Cloudflare Tunnel, and `CORS_ORIGINS` to `https://toncampui.github.io`.
+   Set `UPLOAD_DIR` to a persistent disk location, `PUBLIC_BASE_URL` to the HTTPS hostname assigned to the Cloudflare Tunnel, and `CORS_ORIGINS` to the frontend origins, for example `https://toncampui.github.io,https://transfer.tonicamacho.pro`.
 3. Install and start the API:
 
    ```sh
@@ -20,7 +20,7 @@ The public page remains static on GitHub Pages. This Node.js API runs on the Ras
    ```
 
 4. Configure the Cloudflare Tunnel hostname to forward to `http://127.0.0.1:3000`. Do not expose the Pi by opening a router port.
-5. In `config.js`, set `window.TRANSFER_API_URL` to the same HTTPS API hostname, then push that change to GitHub Pages. The URL is public configuration, not a secret. It stays empty by default on the deployed site; local `localhost` pages use `http://127.0.0.1:3000`.
+5. The frontend is configured to post multipart uploads to `https://api.transfer.tonicamacho.pro/upload`; local `localhost` pages use `http://127.0.0.1:3000/upload`.
 
 Check that the API is reachable at `https://YOUR_API_HOST/api/health`; it should return JSON with `ok: true` and `publicUrlConfigured: true`.
 
@@ -28,9 +28,9 @@ Check that the API is reachable at `https://YOUR_API_HOST/api/health`; it should
 
 Run `npm ci` and `npm test` to install dependencies and exercise the upload, share, download, size-limit, disk-space, and cleanup paths. For a local browser test, serve the static files from `http://localhost:8000` and start the API on port `3000`; `config.js` points local pages to that API. Add `http://localhost:8000` to `CORS_ORIGINS` in `.env` for this local setup.
 
-The API source is TypeScript under `src/server/`. `npm run build` compiles it to `dist/`, `npm run typecheck` checks it, and `npm start` builds before launching the server. Keep `dist/` out of Git; it is generated during install/run.
+The API source is TypeScript under `src/server/`; the browser upload helper is in `src/client/upload.ts` and compiles to the static `assets/upload.js` file used by GitHub Pages. `npm run build` compiles both, `npm run typecheck` checks them, and `npm start` builds before launching the server. Keep `dist/` out of Git; it is generated during install/run.
 
-Uploads are sent in 8 MiB chunks, so the browser does not need to send a single multi-gigabyte request through the tunnel. Files can be up to 2 GiB each; there is no per-folder size cap. The API stops accepting chunks if the configured free-space reserve would be breached (1 GiB by default).
+The frontend sends one `multipart/form-data` request to `/upload`, with each file under the `files` field. The API streams files to disk, allows up to 100 files and 2 GiB per file, and checks the free-space reserve while receiving them. A proxy or tunnel may impose a lower maximum size for the entire request.
 
 Completed folders stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Incomplete uploads are removed after 24 hours.
 

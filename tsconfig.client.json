@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src/client",
+    "outDir": "./assets",
+    "sourceMap": false
+  },
+  "include": ["src/client/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

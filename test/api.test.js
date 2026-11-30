@@ -102,6 +102,60 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
   });
 });
 
+test("accepts multipart files and returns a downloadable share link", async () => {
+  await withApi({ maximumFileBytes: 64 }, async (baseUrl, storageDirectory) => {
+    const formData = new FormData();
+    formData.append("folderName", "Multipart folder");
+    formData.append("files", new Blob([Buffer.from("multipart data")]), "../notes.txt");
+    formData.append("files", new Blob([Buffer.from("second file")]), "second.txt");
+
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(response.status, 201);
+    const { shareUrl } = await response.json();
+    assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
+
+    const token = new URL(shareUrl).pathname.split("/").at(-1);
+    const sharePage = await fetch(`${baseUrl}/share/${token}`);
+    const html = await sharePage.text();
+    assert.match(html, /Multipart folder/);
+    assert.match(html, /notes\.txt/);
+
+    const manifestPath = path.join(storageDirectory, "shares", token, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    assert.deepEqual(manifest.files.map((file) => file.name), ["notes.txt", "second.txt"]);
+    const downloaded = await fetch(`${baseUrl}/api/transfers/${token}/files/${manifest.files[0].id}`);
+    assert.equal(await downloaded.text(), "multipart data");
+  });
+});
+
+test("rejects malformed or oversized multipart uploads without keeping partial data", async () => {
+  await withApi({}, async (baseUrl, storageDirectory) => {
+    const formData = new FormData();
+    formData.append("notFiles", new Blob([Buffer.from("unexpected")]), "unexpected.txt");
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
+  });
+
+  await withApi({}, async (baseUrl, storageDirectory) => {
+    const formData = new FormData();
+    formData.append("files", new Blob([Buffer.alloc(9)]), "too-large.bin");
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(response.status, 413);
+    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
+  });
+});
+
+test("enforces the disk reserve during multipart uploads", async () => {
+  await withApi({ minimumFreeBytes: 4, getAvailableBytes: async () => 5 }, async (baseUrl, storageDirectory) => {
+    const formData = new FormData();
+    formData.append("files", new Blob([Buffer.from("data")]), "file.txt");
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(response.status, 507);
+    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
+  });
+});
+
 test("rejects file sizes above the configured limit", async () => {
   await withApi({}, async (baseUrl) => {
     const response = await createTransfer(baseUrl, [{ name: "large.bin", size: 9 }]);
@@ -127,6 +181,11 @@ test("refuses to create transfers until a public URL is configured", async () =>
   await withApi({ publicBaseUrl: "" }, async (baseUrl) => {
     const creation = await createTransfer(baseUrl, [{ name: "file.bin", size: 0 }]);
     assert.equal(creation.status, 503);
+
+    const formData = new FormData();
+    formData.append("files", new Blob([Buffer.from("file")]), "file.txt");
+    const multipart = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(multipart.status, 503);
   });
 });
 

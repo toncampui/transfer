@@ -1244,7 +1244,9 @@
     </main>
 
     <script src="./config.js"></script>
-    <script>
+    <script type="module">
+      import { pujarArxius, UPLOAD_ENDPOINT } from "./assets/upload.js";
+
       const dropzone = document.querySelector("#dropzone");
       const fileInput = document.querySelector("#file-input");
       const fileList = document.querySelector("#file-list");
@@ -1257,9 +1259,6 @@
       const dialogLink = document.querySelector("#dialog-link");
       const copyLinkButton = document.querySelector("#copy-link");
       const dialogCopyStatus = document.querySelector("#dialog-copy-status");
-      const apiBaseUrl = typeof window.TRANSFER_API_URL === "string"
-        ? window.TRANSFER_API_URL.trim().replace(/\/+$/, "")
-        : "";
       const selectedFiles = new Map();
       let isUploading = false;
       const translations = {
@@ -1294,7 +1293,7 @@
           linkCopied: "Enllaç copiat.",
           copyManual: "No s'ha pogut copiar. Selecciona l'enllaç i copia'l manualment.",
           dialogClose: "Tanca",
-          uploading: "Enviant arxius… {percent}%",
+          uploading: "Enviant arxius…",
           uploadFailed: "No s'ha pogut completar la pujada. Torna-ho a provar.",
           storageFull: "No hi ha prou espai lliure a la Raspberry per continuar.",
           apiUnavailable: "No s'ha pogut connectar amb l'API de la Raspberry.",
@@ -1335,7 +1334,7 @@
           linkCopied: "Enlace copiado.",
           copyManual: "No se pudo copiar. Selecciona el enlace y cópialo manualmente.",
           dialogClose: "Cerrar",
-          uploading: "Enviando archivos… {percent}%",
+          uploading: "Enviando archivos…",
           uploadFailed: "No se pudo completar la subida. Inténtalo de nuevo.",
           storageFull: "No hay suficiente espacio libre en la Raspberry para continuar.",
           apiUnavailable: "No se pudo conectar con la API de la Raspberry.",
@@ -1376,7 +1375,7 @@
           linkCopied: "Link copied.",
           copyManual: "Couldn't copy. Select the link and copy it manually.",
           dialogClose: "Close",
-          uploading: "Sending files… {percent}%",
+          uploading: "Sending files…",
           uploadFailed: "The upload couldn't be completed. Please try again.",
           storageFull: "There isn't enough free space on the Raspberry Pi to continue.",
           apiUnavailable: "Couldn't connect to the Raspberry Pi API.",
@@ -1414,7 +1413,7 @@
           return;
         }
         if (statusState.key === "uploading") {
-          status.textContent = text.uploading.replace("{percent}", statusState.params.percent);
+          status.textContent = text.uploading;
           return;
         }
         if (statusState.key === "storageFull") {
@@ -1499,17 +1498,6 @@
         renderDialog();
       }
 
-      async function apiRequest(path, options = {}) {
-        const response = await fetch(`${apiBaseUrl}${path}`, options);
-        const data = response.status === 204 ? null : await response.json().catch(() => ({}));
-        if (!response.ok) {
-          const error = new Error(data?.error || `API request failed with status ${response.status}.`);
-          error.status = response.status;
-          throw error;
-        }
-        return data;
-      }
-
       async function sendTransfer() {
         const folderName = folderNameInput.value.trim();
         if (!folderName) {
@@ -1522,13 +1510,6 @@
         if (!files.length || isUploading) return;
         setStatus(null);
 
-        if (!apiBaseUrl) {
-          dialogDetails = { state: "not-configured", name: folderName, count: files.length };
-          renderDialog();
-          transferDialog.showModal();
-          return;
-        }
-
         isUploading = true;
         chooseButton.disabled = true;
         fileInput.disabled = true;
@@ -1536,47 +1517,10 @@
         continueButton.disabled = true;
 
         try {
-          const plan = await apiRequest("/api/transfers", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              folderName,
-              files: files.map((file) => ({ name: file.name, size: file.size }))
-            })
-          });
-          if (!plan || typeof plan.uploadId !== "string" ||
-              !Number.isInteger(plan.chunkSize) || plan.chunkSize < 1 || plan.chunkSize > 8 * 1024 * 1024 ||
-              !Array.isArray(plan.files) || plan.files.length !== files.length) {
-            throw new Error("The API returned an invalid upload plan.");
-          }
-
-          const totalChunks = plan.files.reduce((total, file) => total + file.chunkCount, 0);
-          if (!Number.isInteger(totalChunks) || totalChunks < 1) throw new Error("The API returned an invalid chunk count.");
-          let completedChunks = 0;
-          setStatus("uploading", { percent: 0 });
-
-          for (let fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
-            const file = files[fileIndex];
-            const remoteFile = plan.files[fileIndex];
-            if (typeof remoteFile.id !== "string" || !Number.isInteger(remoteFile.chunkCount)) {
-              throw new Error("The API returned invalid file metadata.");
-            }
-
-            for (let chunkIndex = 0; chunkIndex < remoteFile.chunkCount; chunkIndex += 1) {
-              const start = chunkIndex * plan.chunkSize;
-              const chunk = file.slice(start, Math.min(file.size, start + plan.chunkSize));
-              await apiRequest(
-                `/api/transfers/${encodeURIComponent(plan.uploadId)}/files/${encodeURIComponent(remoteFile.id)}/chunks/${chunkIndex}`,
-                { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: chunk }
-              );
-              completedChunks += 1;
-              setStatus("uploading", { percent: Math.round(completedChunks / totalChunks * 100) });
-            }
-          }
-
-          const completed = await apiRequest(`/api/transfers/${encodeURIComponent(plan.uploadId)}/complete`, { method: "POST" });
+          setStatus("uploading");
+          const completed = await pujarArxius(files, folderName);
           const shareUrl = new URL(completed.shareUrl);
-          if (shareUrl.origin !== new URL(apiBaseUrl).origin) throw new Error("The API returned an unexpected share URL.");
+          if (shareUrl.origin !== new URL(UPLOAD_ENDPOINT).origin) throw new Error("The API returned an unexpected share URL.");
 
           setStatus(null);
           dialogDetails = { state: "success", name: folderName, count: files.length, shareUrl: shareUrl.href };
