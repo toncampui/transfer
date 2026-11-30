@@ -110,8 +110,8 @@ test("accepts multipart files and returns a downloadable share link", async () =
     const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
     assert.match(info, new RegExp(`Token: ${token}`));
     assert.match(info, /Data: \d{4}-\d{2}-\d{2}T/);
-    assert.match(info, /Adreça IP: 198\.51\.100\.24/);
-    assert.match(info, /País aproximat \(sense GPS\): ES/);
+    assert.match(info, /Adreça IP real del client: 198\.51\.100\.24/);
+    assert.match(info, /País \/ ubicació aproximada \(sense GPS\): ES/);
     assert.match(info, /Sistema operatiu: Windows/);
     assert.match(info, /Idioma del navegador: ca-ES/);
     assert.doesNotMatch(info, /Ada Lovelace|ada@example\.test|final files are ready|project-42|Camps del formulari|Enviador/);
@@ -372,8 +372,8 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(await readFile(path.join(archiveDirectory, "empty.bin"), "utf8"), "");
     const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
     assert.match(info, new RegExp(`Token: ${token}`));
-    assert.match(info, /Adreça IP: 203\.0\.113\.8/);
-    assert.match(info, /País aproximat \(sense GPS\): FR/);
+    assert.match(info, /Adreça IP real del client: 203\.0\.113\.8/);
+    assert.match(info, /País \/ ubicació aproximada \(sense GPS\): FR/);
     assert.match(info, /Sistema operatiu: Android/);
     assert.match(info, /Idioma del navegador: es-ES/);
     assert.match(info, /- <unsafe>\.txt \(6 bytes\)/);
@@ -465,8 +465,8 @@ test("redacts sender fields and expires technical metadata after 30 days", async
     `Data: ${new Date(createdAt).toISOString()}`,
     "",
     "Metadades tècniques del client (retenció: 30 dies):",
-    "Adreça IP: 198.51.100.24",
-    "País aproximat (sense GPS): ES",
+    "Adreça IP real del client: 198.51.100.24",
+    "País / ubicació aproximada (sense GPS): ES",
     "Sistema operatiu: Windows",
     "Idioma del navegador: ca-ES",
     "",
@@ -497,10 +497,10 @@ test("redacts sender fields and expires technical metadata after 30 days", async
   await cleanArchiveMetadata(storageDirectory, now);
 
   const expiredInfo = await readFile(path.join(oldDirectory, "info.txt"), "utf8");
-  assert.doesNotMatch(expiredInfo, /198\.51\.100\.24|País aproximat|Sistema operatiu|Idioma del navegador/);
+  assert.doesNotMatch(expiredInfo, /198\.51\.100\.24|País \/ ubicació aproximada|Sistema operatiu|Idioma del navegador/);
   assert.match(expiredInfo, /- file\.txt \(4 bytes\)/);
   const recentInfo = await readFile(path.join(recentDirectory, "info.txt"), "utf8");
-  assert.match(recentInfo, /Adreça IP: 198\.51\.100\.24/);
+  assert.match(recentInfo, /Adreça IP real del client: 198\.51\.100\.24/);
   const legacyInfo = await readFile(path.join(legacyDirectory, "info.txt"), "utf8");
   assert.doesNotMatch(legacyInfo, /Ada Lovelace|ada@example\.test|private message|Enviador|Camps del formulari/);
   assert.match(legacyInfo, /- old\.txt \(3 bytes\)/);
