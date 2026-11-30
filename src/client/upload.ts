@@ -7,6 +7,7 @@ declare global {
 
 export interface UploadResponse {
   shareUrl: string;
+  notificationSent?: boolean;
 }
 
 export interface UploadProgress {
@@ -126,6 +127,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isUploadResponse(value: unknown): value is UploadResponse {
   return isRecord(value) &&
     typeof value.shareUrl === "string" &&
+    (!("notificationSent" in value) || typeof value.notificationSent === "boolean") &&
     isApiShareUrl(value.shareUrl);
 }
 

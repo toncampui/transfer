@@ -4,11 +4,13 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
 import busboy from "busboy";
+import compression from "compression";
 import cors from "cors";
 import express from "express";
 import type { ErrorRequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+import type { UploadNotification, UploadNotificationSender } from "./email.js";
 
 type Language = "ca" | "es" | "en";
 
@@ -45,6 +47,7 @@ interface CreateAppOptions {
   storageDirectory?: string;
   publicBaseUrl?: string;
   shareBaseUrl?: string;
+  sendUploadNotification?: UploadNotificationSender;
   corsOrigins?: string[];
   minimumFreeBytes?: number;
   maximumFileBytes?: number;
@@ -111,6 +114,33 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
+function createUploadNotification(
+  folderName: string,
+  files: ShareFile[],
+  shareUrl: string
+): UploadNotification {
+  return {
+    folderName,
+    shareUrl,
+    totalSize: formatBytes(files.reduce((total, file) => total + file.size, 0)),
+    files: files.map((file) => ({ name: file.name, size: formatBytes(file.size) }))
+  };
+}
+
+async function attemptUploadNotification(
+  sender: UploadNotificationSender | undefined,
+  notification: UploadNotification
+): Promise<boolean> {
+  if (!sender) return false;
+  try {
+    await sender(notification);
+    return true;
+  } catch (error) {
+    console.error("Upload notification email failed.", error);
+    return false;
+  }
+}
+
 const PREVIEW_MEDIA_TYPES: Record<string, { kind: "image" | "video"; contentType: string }> = {
   ".avif": { kind: "image", contentType: "image/avif" },
   ".gif": { kind: "image", contentType: "image/gif" },
@@ -130,6 +160,8 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
   const labels = {
     ca: {
       title: "Carpeta compartida",
+      private: "Transferència privada",
+      languageLabel: "Idioma",
       eyebrow: "LLIURAMENT DE FITXERS",
       photos: "FOTOGRAFIES",
       videos: "VÍDEOS",
@@ -143,6 +175,8 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     },
     es: {
       title: "Carpeta compartida",
+      private: "Transferencia privada",
+      languageLabel: "Idioma",
       eyebrow: "ENTREGA DE ARCHIVOS",
       photos: "FOTOGRAFÍAS",
       videos: "VÍDEOS",
@@ -156,6 +190,8 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     },
     en: {
       title: "Shared folder",
+      private: "Private transfer",
+      languageLabel: "Language",
       eyebrow: "FILE DELIVERY",
       photos: "PHOTOS",
       videos: "VIDEOS",
@@ -225,6 +261,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="robots" content="noindex, nofollow">
+    <meta name="description" content="${escapeHtml(labels.ready)}">
     <title>${escapeHtml(manifest.folderName)} · ${labels.title}</title>
     <style>
       * { box-sizing: border-box; }
@@ -238,6 +275,11 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       .site-header { display: flex; align-items: center; justify-content: space-between; min-height: 92px; border-bottom: 1px solid rgba(255,255,255,.08); }
       .brand { color: #fff; font-size: 19px; font-weight: 850; letter-spacing: -1px; text-decoration: none; }
       .brand span { color: #a35ee2; }
+      .header-actions { display: flex; align-items: center; gap: 22px; }
+      .language-switch { display: flex; align-items: center; gap: 4px; }
+      .language-button { padding: 4px 3px; border: 0; border-bottom: 1px solid transparent; background: transparent; color: #77727f; font-size: 10px; font-weight: 750; letter-spacing: .08em; text-decoration: none; }
+      .language-button:hover, .language-button[aria-current="true"] { border-bottom-color: #863ecc; color: #c99af1; }
+      .language-button:focus-visible { outline: 2px solid #c99af1; outline-offset: 3px; }
       .private-label { display: inline-flex; align-items: center; gap: 9px; color: #aaa6b0; font-size: 11px; font-weight: 650; letter-spacing: .12em; text-transform: uppercase; }
       .private-label svg { width: 15px; color: #a35ee2; }
       main { padding: clamp(54px, 9vh, 105px) 0 76px; }
@@ -253,7 +295,7 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
       .section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 19px; }
       .section-count { color: #77727f; }
       .file-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 17px; }
-      .file-card { min-width: 0; overflow: hidden; border: 1px solid rgba(255,255,255,.1); border-radius: 15px; background: rgba(255,255,255,.025); transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
+      .file-card { min-width: 0; overflow: hidden; border: 1px solid rgba(255,255,255,.1); border-radius: 15px; background: rgba(255,255,255,.025); content-visibility: auto; contain-intrinsic-size: 280px; transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease; }
       .file-card:hover { transform: translateY(-3px); border-color: rgba(134,62,204,.48); box-shadow: 0 14px 38px rgba(134,62,204,.08); }
       .preview { position: relative; display: grid; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: #111014; }
       .preview-image, .preview-video { width: 100%; height: 100%; object-fit: cover; }
@@ -280,10 +322,17 @@ function createSharePage(manifest: ShareManifest, token: string, language: Langu
   <body>
     <header class="site-header">
       <a class="brand" href="https://tonicamacho.pro/" aria-label="TONICAMACHO.PRO">TONICAMACHO<span>.PRO</span></a>
-      <span class="private-label">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        ${labels.title}
-      </span>
+      <div class="header-actions">
+        <nav class="language-switch" aria-label="${escapeHtml(labels.languageLabel)}">
+          <a class="language-button" href="?lang=ca" aria-label="Català" aria-current="${language === "ca"}">CA</a>
+          <a class="language-button" href="?lang=es" aria-label="Español" aria-current="${language === "es"}">ES</a>
+          <a class="language-button" href="?lang=en" aria-label="English" aria-current="${language === "en"}">EN</a>
+        </nav>
+        <span class="private-label">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          ${labels.private}
+        </span>
+      </div>
     </header>
     <main>
       <section class="intro" aria-labelledby="folder-title">
@@ -472,6 +521,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const maximumFileBytes = parseInteger(options.maximumFileBytes ?? process.env.MAX_FILE_BYTES, DEFAULT_MAX_FILE_SIZE);
   const chunkSizeBytes = parseInteger(options.chunkSizeBytes, DEFAULT_CHUNK_SIZE);
   const getAvailableBytes = options.getAvailableBytes ?? (() => availableBytes(storageDirectory));
+  const sendUploadNotification = options.sendUploadNotification;
 
   if (chunkSizeBytes < 1 || chunkSizeBytes > DEFAULT_CHUNK_SIZE) {
     throw new Error(`Chunk size must be between 1 byte and ${DEFAULT_CHUNK_SIZE} bytes.`);
@@ -558,6 +608,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
+  app.use(compression({ threshold: 1024 }));
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
@@ -697,7 +748,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       };
       await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
       await rename(uploadDirectory, path.join(sharesDirectory, token));
-      response.status(201).json({ shareUrl: `${shareBaseUrl}/${token}` });
+      const shareUrl = `${shareBaseUrl}/${token}`;
+      const notificationSent = await attemptUploadNotification(
+        sendUploadNotification,
+        createUploadNotification(folderName, files, shareUrl)
+      );
+      response.status(201).json({ shareUrl, notificationSent });
     } catch (error) {
       if (uploadDirectory) await rm(uploadDirectory, { recursive: true, force: true });
       next(error);
@@ -856,6 +912,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
 
       const uploadDirectory = path.join(incomingDirectory, request.params.uploadId);
       const metadataPath = path.join(uploadDirectory, "upload.json");
+      let completedShareUrl: string | undefined;
+      let notification: UploadNotification | undefined;
       await withDiskWriteLock(async () => {
         let metadata: UploadMetadata;
         try {
@@ -881,9 +939,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         };
         await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
         await rename(uploadDirectory, shareDirectory);
-
-        response.status(201).json({ shareUrl: `${shareBaseUrl}/${shareToken}` });
+        completedShareUrl = `${shareBaseUrl}/${shareToken}`;
+        notification = createUploadNotification(metadata.folderName, manifest.files, completedShareUrl);
       });
+      if (!completedShareUrl || !notification) throw new Error("Completed transfer details were not created.");
+      const notificationSent = await attemptUploadNotification(sendUploadNotification, notification);
+      response.status(201).json({ shareUrl: completedShareUrl, notificationSent });
     } catch (error) {
       next(error);
     }
@@ -894,12 +955,19 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       const token = request.params.token;
       if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
       const { manifest } = await resolveShareManifest(sharesDirectory, token);
+      const queryLanguage = typeof request.query.lang === "string"
+        ? request.query.lang.toLowerCase()
+        : undefined;
       const acceptedLanguage = request.get("accept-language")
         ?.split(",")[0]
         ?.split("-")[0]
         ?.toLowerCase();
-      const language: Language = isLanguage(acceptedLanguage) ? acceptedLanguage : "en";
-      response.set("Cache-Control", "no-store");
+      const language: Language = isLanguage(queryLanguage)
+        ? queryLanguage
+        : isLanguage(acceptedLanguage)
+          ? acceptedLanguage
+          : "en";
+      response.set("Cache-Control", "private, max-age=300");
       response.type("html").send(createSharePage(manifest, token, language));
     } catch (error) {
       next(error);
@@ -922,7 +990,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       const mediaType = getPreviewMediaType(file.name);
       if (!mediaType) throw new HttpError(415, "Preview is not available for this file type.");
 
-      response.set("Cache-Control", "private, no-store");
+      response.set("Cache-Control", "private, max-age=86400");
       response.set("X-Content-Type-Options", "nosniff");
       response.set("Content-Disposition", "inline");
       response.type(mediaType.contentType);
@@ -944,7 +1012,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         request.params.token,
         request.params.fileId
       );
-      response.set("Cache-Control", "private, no-store");
+      response.set("Cache-Control", "private, max-age=3600");
       response.set("X-Content-Type-Options", "nosniff");
       response.download(path.join(shareDirectory, "files", `${file.id}.part`), file.name, (error) => {
         if (error && !response.headersSent) next(error);

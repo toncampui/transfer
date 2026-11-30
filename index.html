@@ -4,6 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
+    <meta name="description" content="Envia i comparteix arxius de manera privada i segura amb Transfer Files." />
+    <link rel="canonical" href="https://transfer.tonicamacho.pro/" />
+    <link rel="dns-prefetch" href="https://api.transfer.tonicamacho.pro" />
+    <link rel="preconnect" href="https://api.transfer.tonicamacho.pro" crossorigin />
+    <meta property="og:title" content="Transfer Files | tonicamacho.pro" />
+    <meta property="og:description" content="Envia i comparteix arxius de manera privada i segura." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://transfer.tonicamacho.pro/" />
     <title>Transfer Files | tonicamacho.pro</title>
     <style>
       :root {
@@ -1176,6 +1184,7 @@
           dialogSuccessKicker: "ENVIAMENT COMPLETAT",
           dialogSuccessTitle: "Arxius enviats",
           dialogSuccessMessage: "S'han pujat {count}. Comparteix aquest enllaç perquè els puguin descarregar.",
+          notificationEmailFailed: "La pujada s'ha completat, però no s'ha enviat el correu. Revisa la configuració SMTP del servidor.",
           dialogFolder: "Carpeta: {name}",
           dialogLinkLabel: "Enllaç de la carpeta",
           dialogLinkPlaceholder: "L'enllaç apareixerà després de configurar l'API",
@@ -1218,6 +1227,7 @@
           dialogSuccessKicker: "ENVÍO COMPLETADO",
           dialogSuccessTitle: "Archivos enviados",
           dialogSuccessMessage: "Se han subido {count}. Comparte este enlace para que puedan descargarlos.",
+          notificationEmailFailed: "La carga se completó, pero no se envió el correo. Revisa la configuración SMTP del servidor.",
           dialogFolder: "Carpeta: {name}",
           dialogLinkLabel: "Enlace de la carpeta",
           dialogLinkPlaceholder: "El enlace aparecerá al configurar la API",
@@ -1260,6 +1270,7 @@
           dialogSuccessKicker: "TRANSFER COMPLETE",
           dialogSuccessTitle: "Files sent",
           dialogSuccessMessage: "{count} uploaded. Share this link so others can download the files.",
+          notificationEmailFailed: "The upload completed, but the email wasn't sent. Check the server's SMTP configuration.",
           dialogFolder: "Folder: {name}",
           dialogLinkLabel: "Folder link",
           dialogLinkPlaceholder: "The link will appear after the API is configured",
@@ -1343,8 +1354,11 @@
           ? text.dialogSuccessTitle
           : text.dialogFailureTitle;
         document.querySelector("#dialog-folder").textContent = text.dialogFolder.replace("{name}", dialogDetails.name);
+        const notificationWarning = dialogDetails.notificationSent === false
+          ? ` ${text.notificationEmailFailed}`
+          : "";
         const message = isSuccess
-          ? text.dialogSuccessMessage.replace("{count}", countText)
+          ? text.dialogSuccessMessage.replace("{count}", countText) + notificationWarning
           : [
               text[dialogDetails.errorKey] ?? text.uploadFailed,
               dialogDetails.detail,
@@ -1369,6 +1383,9 @@
         const previousDefault = translations[currentLanguage].folderDefault;
         const shouldTranslateFolderName = folderNameInput.value === previousDefault;
         currentLanguage = language;
+        try {
+          localStorage.setItem("transfer-language", language);
+        } catch {}
         const text = translations[language];
 
         document.documentElement.lang = language;
@@ -1429,7 +1446,13 @@
           setStatus(null);
           selectedFiles.clear();
           renderFiles();
-          dialogDetails = { state: "success", name: folderName, count: files.length, shareUrl: shareUrl.href };
+          dialogDetails = {
+            state: "success",
+            name: folderName,
+            count: files.length,
+            shareUrl: shareUrl.href,
+            notificationSent: completed.notificationSent
+          };
           renderDialog();
           transferDialog.showModal();
         } catch (error) {
@@ -1599,7 +1622,15 @@
         dialogDetails = null;
       });
 
-      setLanguage("ca");
+      let initialLanguage = "ca";
+      try {
+        initialLanguage = localStorage.getItem("transfer-language") || initialLanguage;
+      } catch {}
+      if (!translations[initialLanguage]) {
+        const browserLanguage = navigator.language?.split("-")[0];
+        initialLanguage = translations[browserLanguage] ? browserLanguage : "en";
+      }
+      setLanguage(initialLanguage);
     </script>
   </body>
 </html>

@@ -97,6 +97,7 @@ function isRecord(value) {
 function isUploadResponse(value) {
     return isRecord(value) &&
         typeof value.shareUrl === "string" &&
+        (!("notificationSent" in value) || typeof value.notificationSent === "boolean") &&
         isApiShareUrl(value.shareUrl);
 }
 function isApiShareUrl(value) {

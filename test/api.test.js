@@ -57,7 +57,12 @@ async function uploadChunk(baseUrl, uploadId, fileId, chunkIndex, data) {
 }
 
 test("accepts multipart files and returns a downloadable share link", async () => {
-  await withApi({}, async (baseUrl) => {
+  const notifications = [];
+  await withApi({
+    sendUploadNotification: async (notification) => {
+      notifications.push(notification);
+    }
+  }, async (baseUrl) => {
     const formData = new FormData();
     formData.append("folderName", "<Summer & friends>");
     formData.append("files", new Blob(["data"]), "../notes.txt");
@@ -65,8 +70,18 @@ test("accepts multipart files and returns a downloadable share link", async () =
 
     const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
     assert.equal(response.status, 201);
-    const { shareUrl } = await response.json();
+    const { shareUrl, notificationSent } = await response.json();
     assert.match(shareUrl, /^https:\/\/files\.example\.test\/[a-f0-9]{16}$/);
+    assert.equal(notificationSent, true);
+    assert.deepEqual(notifications, [{
+      folderName: "<Summer & friends>",
+      shareUrl,
+      totalSize: "4 B",
+      files: [
+        { name: "notes.txt", size: "4 B" },
+        { name: "empty.bin", size: "0 B" }
+      ]
+    }]);
 
     const token = new URL(shareUrl).pathname.slice(1);
     const sharePage = await fetch(`${baseUrl}/${token}`);
@@ -75,6 +90,17 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.match(html, /&lt;Summer &amp; friends&gt;/);
     assert.match(html, /notes\.txt/);
     assert.match(html, /empty\.bin/);
+
+    const catalanPage = await fetch(`${baseUrl}/${token}?lang=ca`, {
+      headers: { "Accept-Language": "en-US,en;q=0.9" }
+    });
+    const catalanHtml = await catalanPage.text();
+    assert.equal(catalanPage.status, 200);
+    assert.match(catalanHtml, /<html lang="ca">/);
+    assert.match(catalanHtml, /LLIURAMENT DE FITXERS/);
+    assert.match(catalanHtml, /ALTRES FITXERS/);
+    assert.match(catalanHtml, /Descarregar/);
+    assert.match(catalanHtml, /Transferència privada/);
 
     const fileId = html.match(new RegExp(`/${token}/arxiu/([a-f0-9]{32})`))?.[1];
     assert.ok(fileId);
@@ -94,7 +120,8 @@ test("renders a client-style gallery and previews only supported media", async (
 
     const upload = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
     assert.equal(upload.status, 201);
-    const { shareUrl } = await upload.json();
+    const { shareUrl, notificationSent } = await upload.json();
+    assert.equal(notificationSent, false);
     assert.match(shareUrl, /^https:\/\/transfer\.example\.test\/[a-f0-9]{16}$/);
     const token = new URL(shareUrl).pathname.slice(1);
     const sharePage = await fetch(`${baseUrl}/${token}`);
@@ -128,6 +155,30 @@ test("renders a client-style gallery and previews only supported media", async (
     const unsupportedPreview = await fetch(`${baseUrl}/${token}/arxiu/${otherId}/preview`);
     assert.equal(unsupportedPreview.status, 415);
   });
+});
+
+test("keeps a completed upload successful when email delivery fails", async () => {
+  const loggedErrors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => loggedErrors.push(args);
+  try {
+    await withApi({
+      sendUploadNotification: async () => {
+        throw new Error("SMTP unavailable");
+      }
+    }, async (baseUrl) => {
+      const formData = new FormData();
+      formData.append("files", new Blob(["data"]), "file.txt");
+      const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+      assert.equal(response.status, 201);
+      assert.equal((await response.json()).notificationSent, false);
+    });
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(loggedErrors.length, 1);
+  assert.equal(loggedErrors[0][0], "Upload notification email failed.");
 });
 
 test("keeps previously issued long share links working", async () => {
@@ -168,7 +219,13 @@ test("rejects oversized multipart files and removes partial uploads", async () =
 });
 
 test("creates a share link after chunked uploads and serves exact file bytes", async () => {
-  await withApi({ corsOrigins: ["https://toncampui.github.io"] }, async (baseUrl, storageDirectory) => {
+  const notifications = [];
+  await withApi({
+    corsOrigins: ["https://toncampui.github.io"],
+    sendUploadNotification: async (notification) => {
+      notifications.push(notification);
+    }
+  }, async (baseUrl, storageDirectory) => {
     const health = await fetch(`${baseUrl}/api/health`);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: true });
@@ -200,8 +257,12 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
 
     const completion = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
     assert.equal(completion.status, 201);
-    const { shareUrl } = await completion.json();
+    const { shareUrl, notificationSent } = await completion.json();
     assert.match(shareUrl, /^https:\/\/files\.example\.test\/[a-f0-9]{16}$/);
+    assert.equal(notificationSent, true);
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].folderName, "<Summer & friends>");
+    assert.equal(notifications[0].files.length, 2);
 
     const token = new URL(shareUrl).pathname.slice(1);
     const sharePage = await fetch(`${baseUrl}/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });

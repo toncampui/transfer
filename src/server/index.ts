@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { createApp, cleanIncompleteUploads } from "./app.js";
+import { createSmtpUploadNotifier } from "./email.js";
 
 const uploadDirectory: string = process.env.UPLOAD_DIR ?? "./data/uploads";
 const host: string = process.env.HOST ?? "127.0.0.1";
@@ -12,7 +13,11 @@ const cleanupTimer = setInterval(() => {
 }, 60 * 60 * 1000);
 cleanupTimer.unref();
 
-const app = createApp();
+const sendUploadNotification = createSmtpUploadNotifier();
+if (!sendUploadNotification) {
+  console.warn("SMTP_HOST is not configured; upload notification emails are disabled.");
+}
+const app = createApp(sendUploadNotification ? { sendUploadNotification } : {});
 app.listen(port, host, () => {
   console.log(`Transfer API listening on http://${host}:${port}`);
 });

@@ -11,7 +11,7 @@ The public page remains static on GitHub Pages. This Node.js API runs on the Ras
    cp .env.example .env
    ```
 
-   Set `UPLOAD_DIR` to a persistent disk location, `PUBLIC_BASE_URL` to the API's HTTPS origin, `SHARE_BASE_URL` to `https://transfer.tonicamacho.pro`, and `CORS_ORIGINS` to the frontend origins, for example `https://toncampui.github.io,https://transfer.tonicamacho.pro`.
+   Set `UPLOAD_DIR` to a persistent disk location, `PUBLIC_BASE_URL` to the API's HTTPS origin, `SHARE_BASE_URL` to `https://transfer.tonicamacho.pro`, and `CORS_ORIGINS` to the frontend origins, for example `https://toncampui.github.io,https://transfer.tonicamacho.pro`. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` using your mail provider's SMTP settings; `NOTIFICATION_EMAIL` defaults to `info@tonicamacho.pro`.
 3. Install and start the API:
 
    ```sh
@@ -37,5 +37,7 @@ Opening a returned `https://transfer.tonicamacho.pro/:token` link displays a res
 The API also retains the chunked endpoints at `POST /api/transfers`, `PUT /api/transfers/:uploadId/files/:fileId/chunks/:chunkIndex`, and `POST /api/transfers/:uploadId/complete` for clients that need chunked uploads.
 
 Completed folders stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Incomplete uploads are removed after 24 hours.
+
+After a successful upload, the API emails the folder name, file names and sizes, and share link to `NOTIFICATION_EMAIL`. Mail delivery failures are logged and reported to the upload page without marking the completed upload as failed.
 
 Share links are bearer links: anyone who has a link can download that folder. New short links use 16 random hexadecimal characters (64 bits); use a longer token format if your threat model requires more guessing resistance. The API is rate-limited and accepts browser requests only from the configured CORS origins, but CORS is not authentication. Keep the Cloudflare hostname public only if you intend to accept public uploads.

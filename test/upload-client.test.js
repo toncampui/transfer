@@ -12,7 +12,8 @@ test("sends selected files as multipart form data and returns the share link", a
   const fetchRequest = async (url, options) => {
     requests.push({ url, options });
     return new Response(JSON.stringify({
-      shareUrl: "https://transfer.tonicamacho.pro/share/example"
+      shareUrl: "https://transfer.tonicamacho.pro/share/example",
+      notificationSent: true
     }), { status: 201 });
   };
 
@@ -28,7 +29,10 @@ test("sends selected files as multipart form data and returns the share link", a
   assert.ok(uploadedFiles.every((file) => file instanceof File));
   assert.deepEqual(uploadedFiles.map(({ name }) => name), ["first.txt", "second.txt"]);
   assert.deepEqual(await Promise.all(uploadedFiles.map((file) => file.text())), ["abcdefgh", "xy"]);
-  assert.deepEqual(result, { shareUrl: "https://transfer.tonicamacho.pro/share/example" });
+  assert.deepEqual(result, {
+    shareUrl: "https://transfer.tonicamacho.pro/share/example",
+    notificationSent: true
+  });
 });
 
 test("reports multipart upload progress", async () => {
