@@ -8,10 +8,6 @@ export default {
       return fetch(new Request(desti, request));
     }
 
-    if (env && env.ASSETS) {
-      return env.ASSETS.fetch(request);
-    }
-
-    return fetch(request);
+    return env.ASSETS.fetch(request);
   },
 };
