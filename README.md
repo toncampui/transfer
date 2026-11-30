@@ -28,7 +28,7 @@ Check that the API is reachable at `https://YOUR_API_HOST/api/health`; it should
 
 Run `npm ci` and `npm test` to install dependencies and exercise the upload, share, download, size-limit, disk-space, and cleanup paths. For a local browser test, serve the static files from `http://localhost:8000` and start the API on port `3000`; `config.js` points local pages to that API. Add `http://localhost:8000` to `CORS_ORIGINS` in `.env` for this local setup.
 
-TypeScript is scaffolded under `src/`; `npm run build` emits to `dist/` and `npm run typecheck` checks the TypeScript sources. The existing API in `server/` remains JavaScript and `npm start` is unchanged.
+The API source is TypeScript under `src/server/`. `npm run build` compiles it to `dist/`, `npm run typecheck` checks it, and `npm start` builds before launching the server. Keep `dist/` out of Git; it is generated during install/run.
 
 Uploads are sent in 8 MiB chunks, so the browser does not need to send a single multi-gigabyte request through the tunnel. Files can be up to 2 GiB each; there is no per-folder size cap. The API stops accepting chunks if the configured free-space reserve would be breached (1 GiB by default).
 

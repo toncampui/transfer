@@ -3,8 +3,50 @@ import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, w
 import path from "node:path";
 import cors from "cors";
 import express from "express";
+import type { ErrorRequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+
+type Language = "ca" | "es" | "en";
+
+interface UploadFile {
+  id: string;
+  name: string;
+  size: number;
+  chunkCount: number;
+  receivedChunks: number;
+}
+
+interface ShareFile {
+  id: string;
+  name: string;
+  size: number;
+}
+
+interface UploadMetadata {
+  uploadId: string;
+  token: string;
+  folderName: string;
+  createdAt: number;
+  updatedAt: number;
+  files: UploadFile[];
+}
+
+interface ShareManifest {
+  folderName: string;
+  createdAt: number;
+  files: ShareFile[];
+}
+
+interface CreateAppOptions {
+  storageDirectory?: string;
+  publicBaseUrl?: string;
+  corsOrigins?: string[];
+  minimumFreeBytes?: number;
+  maximumFileBytes?: number;
+  chunkSizeBytes?: number;
+  getAvailableBytes?: () => Promise<number>;
+}
 
 const DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024;
 const DEFAULT_MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
@@ -13,48 +55,51 @@ const MAX_FILES_PER_TRANSFER = 100;
 const INCOMPLETE_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 class HttpError extends Error {
-  constructor(status, message) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
 }
 
-function randomHex(bytes = 16) {
+function randomHex(bytes = 16): string {
   return randomBytes(bytes).toString("hex");
 }
 
-function isSafeIdentifier(value, pattern) {
+function isSafeIdentifier(value: unknown, pattern: RegExp): value is string {
   return typeof value === "string" && pattern.test(value);
 }
 
-function sanitizedFileName(name) {
+function sanitizedFileName(name: string): string {
   const normalized = path.posix.basename(name.replaceAll("\\", "/"));
   const sanitized = normalized.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255);
   return sanitized && sanitized !== "." && sanitized !== ".." ? sanitized : "file";
 }
 
-function sanitizedFolderName(name) {
+function sanitizedFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60);
 }
 
-function escapeHtml(value) {
-  return value.replace(/[&<>"']/g, (character) => ({
+function escapeHtml(value: string): string {
+  const entities: Record<string, string> = {
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;"
-  })[character]);
+  };
+  return value.replace(/[&<>"']/g, (character) => entities[character] ?? character);
 }
 
-function formatBytes(bytes) {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function createSharePage(manifest, token, language) {
+function createSharePage(manifest: ShareManifest, token: string, language: Language): string {
   const labels = {
     ca: { title: "Carpeta compartida", download: "Descarregar", file: "arxiu", files: "arxius" },
     es: { title: "Carpeta compartida", download: "Descargar", file: "archivo", files: "archivos" },
@@ -102,23 +147,102 @@ function createSharePage(manifest, token, language) {
 </html>`;
 }
 
-async function availableBytes(directory) {
+async function availableBytes(directory: string): Promise<number> {
   const disk = await statfs(directory, { bigint: true });
   return Number(disk.bavail * disk.bsize);
 }
 
-async function writeJsonAtomically(filePath, value) {
+async function writeJsonAtomically(filePath: string, value: unknown): Promise<void> {
   const temporaryPath = `${filePath}.${randomHex(6)}.tmp`;
   await writeFile(temporaryPath, JSON.stringify(value), { mode: 0o600 });
   await rename(temporaryPath, filePath);
 }
 
-function parseInteger(value, fallback) {
+function parseInteger(value: string | number | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-export async function cleanIncompleteUploads(storageDirectory, now = Date.now()) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isUploadFile(value: unknown): value is UploadFile {
+  return isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.size === "number" &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0 &&
+    typeof value.chunkCount === "number" &&
+    Number.isSafeInteger(value.chunkCount) &&
+    value.chunkCount >= 1 &&
+    typeof value.receivedChunks === "number" &&
+    Number.isSafeInteger(value.receivedChunks) &&
+    value.receivedChunks >= 0 &&
+    value.receivedChunks <= value.chunkCount;
+}
+
+function isUploadMetadata(value: unknown): value is UploadMetadata {
+  return isRecord(value) &&
+    typeof value.uploadId === "string" &&
+    /^[a-f0-9]{32}$/.test(value.uploadId) &&
+    typeof value.token === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(value.token) &&
+    typeof value.folderName === "string" &&
+    typeof value.createdAt === "number" &&
+    Number.isFinite(value.createdAt) &&
+    typeof value.updatedAt === "number" &&
+    Number.isFinite(value.updatedAt) &&
+    Array.isArray(value.files) &&
+    value.files.every(isUploadFile);
+}
+
+function isShareFile(value: unknown): value is ShareFile {
+  return isRecord(value) &&
+    typeof value.id === "string" &&
+    /^[a-f0-9]{32}$/.test(value.id) &&
+    typeof value.name === "string" &&
+    typeof value.size === "number" &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0;
+}
+
+function isShareManifest(value: unknown): value is ShareManifest {
+  return isRecord(value) &&
+    typeof value.folderName === "string" &&
+    typeof value.createdAt === "number" &&
+    Number.isFinite(value.createdAt) &&
+    Array.isArray(value.files) &&
+    value.files.every(isShareFile);
+}
+
+function parseUploadMetadata(serialized: string): UploadMetadata {
+  const metadata: unknown = JSON.parse(serialized);
+  if (!isUploadMetadata(metadata)) throw new Error("Stored upload metadata is invalid.");
+  return metadata;
+}
+
+function parseShareManifest(serialized: string): ShareManifest {
+  const manifest: unknown = JSON.parse(serialized);
+  if (!isShareManifest(manifest)) throw new Error("Stored share manifest is invalid.");
+  return manifest;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+
+function getErrorStatus(error: unknown): number | undefined {
+  if (!isRecord(error)) return undefined;
+  return typeof error.status === "number" ? error.status : undefined;
+}
+
+function isLanguage(value: string | undefined): value is Language {
+  return value === "ca" || value === "es" || value === "en";
+}
+
+export async function cleanIncompleteUploads(storageDirectory: string, now = Date.now()): Promise<void> {
   const incomingDirectory = path.join(storageDirectory, ".incoming");
   await mkdir(incomingDirectory, { recursive: true });
   const entries = await readdir(incomingDirectory, { withFileTypes: true });
@@ -126,11 +250,11 @@ export async function cleanIncompleteUploads(storageDirectory, now = Date.now())
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^[a-f0-9]{32}$/.test(entry.name)) continue;
     const uploadDirectory = path.join(incomingDirectory, entry.name);
-    let metadata;
+    let metadata: unknown;
     try {
       metadata = JSON.parse(await readFile(path.join(uploadDirectory, "upload.json"), "utf8"));
     } catch (error) {
-      if (error.code === "ENOENT" || error instanceof SyntaxError) {
+      if (hasErrorCode(error, "ENOENT") || error instanceof SyntaxError) {
         await rm(uploadDirectory, { recursive: true, force: true });
       } else {
         throw error;
@@ -138,13 +262,14 @@ export async function cleanIncompleteUploads(storageDirectory, now = Date.now())
       continue;
     }
 
-    if (!metadata || !Number.isFinite(metadata.updatedAt) || now - metadata.updatedAt > INCOMPLETE_UPLOAD_TTL_MS) {
+    const updatedAt = isRecord(metadata) ? metadata.updatedAt : undefined;
+    if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt) || now - updatedAt > INCOMPLETE_UPLOAD_TTL_MS) {
       await rm(uploadDirectory, { recursive: true, force: true });
     }
   }
 }
 
-export function createApp(options = {}) {
+export function createApp(options: CreateAppOptions = {}): express.Express {
   const storageDirectory = path.resolve(options.storageDirectory ?? process.env.UPLOAD_DIR ?? "./data/uploads");
   const incomingDirectory = path.join(storageDirectory, ".incoming");
   const sharesDirectory = path.join(storageDirectory, "shares");
@@ -169,11 +294,11 @@ export function createApp(options = {}) {
     }
   }
 
-  let diskWriteQueue = Promise.resolve();
-  async function withDiskWriteLock(operation) {
-    let release;
+  let diskWriteQueue: Promise<void> = Promise.resolve();
+  async function withDiskWriteLock<T>(operation: () => Promise<T>): Promise<T> {
+    let release!: () => void;
     const previous = diskWriteQueue;
-    diskWriteQueue = new Promise((resolve) => { release = resolve; });
+    diskWriteQueue = new Promise<void>((resolve) => { release = resolve; });
     await previous;
     try {
       return await operation();
@@ -229,14 +354,16 @@ export function createApp(options = {}) {
       const folderName = typeof request.body?.folderName === "string"
         ? sanitizedFolderName(request.body.folderName)
         : "";
-      const requestedFiles = request.body?.files;
+      const requestedFiles: unknown = request.body?.files;
       if (!folderName) throw new HttpError(400, "A folder name is required.");
       if (!Array.isArray(requestedFiles) || requestedFiles.length < 1 || requestedFiles.length > MAX_FILES_PER_TRANSFER) {
         throw new HttpError(400, `A transfer must contain between 1 and ${MAX_FILES_PER_TRANSFER} files.`);
       }
 
-      const files = requestedFiles.map((file) => {
-        if (!file || typeof file.name !== "string" || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > maximumFileBytes) {
+      const files = requestedFiles.map((file: unknown): UploadFile => {
+        if (!isRecord(file) || typeof file.name !== "string" ||
+            typeof file.size !== "number" || !Number.isSafeInteger(file.size) ||
+            file.size < 0 || file.size > maximumFileBytes) {
           throw new HttpError(413, "A file exceeds the configured size limit.");
         }
         return {
@@ -258,7 +385,7 @@ export function createApp(options = {}) {
       const token = randomBytes(32).toString("base64url");
       const uploadDirectory = path.join(incomingDirectory, uploadId);
       await mkdir(path.join(uploadDirectory, "files"), { recursive: true });
-      const metadata = {
+      const metadata: UploadMetadata = {
         uploadId,
         token,
         folderName,
@@ -294,11 +421,11 @@ export function createApp(options = {}) {
         const uploadDirectory = path.join(incomingDirectory, request.params.uploadId);
         const metadataPath = path.join(uploadDirectory, "upload.json");
         await withDiskWriteLock(async () => {
-          let metadata;
+          let metadata: UploadMetadata;
           try {
-            metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+            metadata = parseUploadMetadata(await readFile(metadataPath, "utf8"));
           } catch (error) {
-            if (error.code === "ENOENT") throw new HttpError(404, "Upload not found.");
+            if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Upload not found.");
             throw error;
           }
 
@@ -334,7 +461,7 @@ export function createApp(options = {}) {
           try {
             existingSize = (await stat(partPath)).size;
           } catch (error) {
-            if (error.code !== "ENOENT") throw error;
+            if (!hasErrorCode(error, "ENOENT")) throw error;
           }
           const expectedOffset = Math.min(file.receivedChunks * chunkSizeBytes, file.size);
           if (existingSize !== expectedOffset) {
@@ -370,11 +497,11 @@ export function createApp(options = {}) {
       const uploadDirectory = path.join(incomingDirectory, request.params.uploadId);
       const metadataPath = path.join(uploadDirectory, "upload.json");
       await withDiskWriteLock(async () => {
-        let metadata;
+        let metadata: UploadMetadata;
         try {
-          metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+          metadata = parseUploadMetadata(await readFile(metadataPath, "utf8"));
         } catch (error) {
-          if (error.code === "ENOENT") throw new HttpError(404, "Upload not found.");
+          if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Upload not found.");
           throw error;
         }
 
@@ -407,16 +534,19 @@ export function createApp(options = {}) {
         throw new HttpError(404, "Folder not found.");
       }
       const manifestPath = path.join(sharesDirectory, request.params.token, "manifest.json");
-      let manifest;
+      let manifest: ShareManifest;
       try {
-        manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+        manifest = parseShareManifest(await readFile(manifestPath, "utf8"));
       } catch (error) {
-        if (error.code === "ENOENT") throw new HttpError(404, "Folder not found.");
+        if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "Folder not found.");
         throw error;
       }
 
-      const acceptedLanguage = request.get("accept-language")?.split(",")[0].split("-")[0].toLowerCase();
-      const language = ["ca", "es", "en"].includes(acceptedLanguage) ? acceptedLanguage : "en";
+      const acceptedLanguage = request.get("accept-language")
+        ?.split(",")[0]
+        ?.split("-")[0]
+        ?.toLowerCase();
+      const language: Language = isLanguage(acceptedLanguage) ? acceptedLanguage : "en";
       response.set("Cache-Control", "no-store");
       response.type("html").send(createSharePage(manifest, request.params.token, language));
     } catch (error) {
@@ -431,11 +561,11 @@ export function createApp(options = {}) {
         throw new HttpError(404, "File not found.");
       }
       const shareDirectory = path.join(sharesDirectory, request.params.token);
-      let manifest;
+      let manifest: ShareManifest;
       try {
-        manifest = JSON.parse(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
+        manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
       } catch (error) {
-        if (error.code === "ENOENT") throw new HttpError(404, "File not found.");
+        if (hasErrorCode(error, "ENOENT")) throw new HttpError(404, "File not found.");
         throw error;
       }
 
@@ -451,14 +581,15 @@ export function createApp(options = {}) {
     }
   });
 
-  app.use((error, _request, response, next) => {
+  const errorHandler: ErrorRequestHandler = (error, _request, response, next) => {
     if (response.headersSent) return next(error);
-    const status = error instanceof HttpError ? error.status : error.status === 413 ? 413 : 500;
+    const status = error instanceof HttpError ? error.status : getErrorStatus(error) === 413 ? 413 : 500;
     if (status >= 500 && !(error instanceof HttpError)) console.error(error);
     response.status(status).json({
       error: error instanceof HttpError ? error.message : status === 413 ? "Request body is too large." : "Internal server error."
     });
-  });
+  };
+  app.use(errorHandler);
 
   return app;
 }

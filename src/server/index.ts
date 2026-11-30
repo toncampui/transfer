@@ -1,9 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import { createApp, cleanIncompleteUploads } from "./app.js";
 
-const uploadDirectory = process.env.UPLOAD_DIR ?? "./data/uploads";
-const host = process.env.HOST ?? "127.0.0.1";
-const port = Number(process.env.PORT ?? 3000);
+const uploadDirectory: string = process.env.UPLOAD_DIR ?? "./data/uploads";
+const host: string = process.env.HOST ?? "127.0.0.1";
+const port: number = Number(process.env.PORT ?? 3000);
 
 await mkdir(uploadDirectory, { recursive: true });
 await cleanIncompleteUploads(uploadDirectory);

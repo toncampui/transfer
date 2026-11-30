@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import { cleanIncompleteUploads, createApp } from "../server/app.js";
+import { cleanIncompleteUploads, createApp } from "../dist/server/app.js";
 
 const activeServers = [];
 const temporaryDirectories = [];
