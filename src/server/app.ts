@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Readable } from "node:stream";
@@ -59,6 +59,7 @@ const DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024;
 const DEFAULT_MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024;
 const DEFAULT_MIN_FREE_BYTES = 1024 * 1024 * 1024;
 const MAX_FILES_PER_TRANSFER = 100;
+const MAX_FORM_FIELDS = 20;
 const INCOMPLETE_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 class HttpError extends Error {
@@ -94,6 +95,116 @@ function sanitizedFileName(name: string): string {
 
 function sanitizedFolderName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 60);
+}
+
+function sanitizedArchiveFolderName(name: string): string {
+  const sanitized = name.normalize("NFKD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._-]+|[._-]+$/g, "")
+    .slice(0, 60);
+  return sanitized || "transfer";
+}
+
+function archiveTimestamp(createdAt: number): string {
+  const date = new Date(createdAt);
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}_` +
+    `${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}`;
+}
+
+function uniqueArchiveFileName(name: string, usedNames: Set<string>): string {
+  const key = name.toLowerCase();
+  if (!usedNames.has(key)) {
+    usedNames.add(key);
+    return name;
+  }
+
+  const extension = path.extname(name);
+  const baseName = name.slice(0, name.length - extension.length);
+  let suffix = 2;
+  let candidate: string;
+  do {
+    candidate = `${baseName} (${suffix++})${extension}`;
+  } while (usedNames.has(candidate.toLowerCase()));
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+async function createUploadArchive(
+  storageDirectory: string,
+  sourceFilesDirectory: string,
+  folderName: string,
+  createdAt: number,
+  token: string,
+  files: ShareFile[],
+  formFields: Record<string, string[]>,
+  minimumFreeBytes: number,
+  getAvailableBytes: () => Promise<number>
+): Promise<string> {
+  const requiredBytes = files.reduce((total, file) => total + file.size, 0);
+  if (await getAvailableBytes() - requiredBytes < minimumFreeBytes) {
+    throw new HttpError(507, "Not enough free storage space to archive this upload.");
+  }
+
+  const archiveName = `${archiveTimestamp(createdAt)}_${sanitizedArchiveFolderName(folderName)}`;
+  let archiveDirectory = path.join(storageDirectory, archiveName);
+  try {
+    await mkdir(archiveDirectory);
+  } catch (error) {
+    if (!hasErrorCode(error, "EEXIST")) throw error;
+    archiveDirectory = path.join(storageDirectory, `${archiveName}_${token}`);
+    await mkdir(archiveDirectory);
+  }
+
+  try {
+    const usedNames = new Set<string>(["info.txt"]);
+    const archivedFiles = files.map((file) => ({
+      ...file,
+      archivedName: uniqueArchiveFileName(file.name, usedNames)
+    }));
+    const copyResults = await Promise.allSettled(archivedFiles.map((file) =>
+      copyFile(
+        path.join(sourceFilesDirectory, `${file.id}.part`),
+        path.join(archiveDirectory, file.archivedName)
+      )
+    ));
+    const failedCopy = copyResults.find((result) => result.status === "rejected");
+    if (failedCopy?.status === "rejected") throw failedCopy.reason;
+
+    const fieldValue = (...names: string[]): string =>
+      names.map((name) => formFields[name]?.[0]).find((value) => value?.trim()) ?? "No indicat";
+    const safeInfoText = (value: string): string =>
+      value.replace(/\r/g, "\\r").replace(/\n/g, "\\n");
+    const fieldLines = Object.entries(formFields).flatMap(([name, values]) =>
+      values.map((value) => `- ${safeInfoText(name)}: ${safeInfoText(value)}`)
+    );
+    const fileLines = archivedFiles.map((file) =>
+      `- ${file.name} (${file.size} bytes)${file.archivedName === file.name ? "" : ` [desat com ${file.archivedName}]`}`
+    );
+    const info = [
+      `Carpeta: ${folderName}`,
+      `Token: ${token}`,
+      `Data: ${new Date(createdAt).toISOString()}`,
+      "",
+      "Enviador:",
+      `Nom: ${safeInfoText(fieldValue("name", "senderName"))}`,
+      `Correu: ${safeInfoText(fieldValue("email", "senderEmail"))}`,
+      `Missatge: ${safeInfoText(fieldValue("message"))}`,
+      "",
+      "Camps del formulari:",
+      ...(fieldLines.length ? fieldLines : ["- Cap"]),
+      "",
+      "Fitxers:",
+      ...fileLines
+    ].join("\n");
+    await writeFile(path.join(archiveDirectory, "info.txt"), `${info}\n`, { mode: 0o600 });
+    return archiveDirectory;
+  } catch (error) {
+    await rm(archiveDirectory, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -685,13 +796,15 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       const files: ShareFile[] = [];
       const fileTasks: Promise<void>[] = [];
       let folderName = "Transfer";
+      const formFields: Record<string, string[]> = {};
       let uploadError: Error | undefined;
       const parser = busboy({
         headers: request.headers,
         limits: {
-          fields: 1,
+          fields: MAX_FORM_FIELDS,
           files: MAX_FILES_PER_TRANSFER,
-          parts: MAX_FILES_PER_TRANSFER + 1,
+          parts: MAX_FILES_PER_TRANSFER + MAX_FORM_FIELDS,
+          fieldSize: 16 * 1024,
           fileSize: Math.min(maximumFileBytes + 1, Number.MAX_SAFE_INTEGER)
         }
       });
@@ -701,10 +814,12 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       };
 
       parser.on("field", (fieldName, value, info) => {
-        if (fieldName !== "folderName" || info.valueTruncated) {
-          rejectUpload(new HttpError(400, "Only a folderName field is accepted."));
+        if (info.nameTruncated || info.valueTruncated) {
+          rejectUpload(new HttpError(400, "A multipart field exceeds the configured size limit."));
           return;
         }
+        (formFields[fieldName] ??= []).push(value);
+        if (fieldName !== "folderName") return;
         folderName = sanitizedFolderName(value) || "Transfer";
       });
       parser.on("file", (fieldName, fileStream, info) => {
@@ -744,13 +859,30 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       if (uploadError) throw uploadError;
       if (files.length === 0) throw new HttpError(400, "At least one file is required.");
 
+      const createdAt = Date.now();
       const manifest: ShareManifest = {
         folderName,
-        createdAt: Date.now(),
+        createdAt,
         files
       };
-      await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
-      await rename(uploadDirectory, path.join(sharesDirectory, token));
+      const archiveDirectory = await withDiskWriteLock(() => createUploadArchive(
+        storageDirectory,
+        filesDirectory,
+        folderName,
+        createdAt,
+        token,
+        files,
+        formFields,
+        minimumFreeBytes,
+        getAvailableBytes
+      ));
+      try {
+        await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
+        await rename(uploadDirectory, path.join(sharesDirectory, token));
+      } catch (error) {
+        await rm(archiveDirectory, { recursive: true, force: true });
+        throw error;
+      }
       const shareUrl = `${shareBaseUrl}/${token}`;
       const notificationSent = await attemptUploadNotification(
         sendUploadNotification,
@@ -939,13 +1071,30 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
         const shareToken = isShortShareToken(metadata.token) ? metadata.token : randomHex(8);
         const shareDirectory = path.join(sharesDirectory, shareToken);
         await mkdir(sharesDirectory, { recursive: true });
+        const createdAt = Date.now();
         const manifest = {
           folderName: metadata.folderName,
-          createdAt: Date.now(),
+          createdAt,
           files: metadata.files.map(({ id, name, size }) => ({ id, name, size }))
         };
-        await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
-        await rename(uploadDirectory, shareDirectory);
+        const archiveDirectory = await createUploadArchive(
+          storageDirectory,
+          path.join(uploadDirectory, "files"),
+          metadata.folderName,
+          createdAt,
+          shareToken,
+          manifest.files,
+          { folderName: [metadata.folderName] },
+          minimumFreeBytes,
+          getAvailableBytes
+        );
+        try {
+          await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
+          await rename(uploadDirectory, shareDirectory);
+        } catch (error) {
+          await rm(archiveDirectory, { recursive: true, force: true });
+          throw error;
+        }
         completedShareUrl = `${shareBaseUrl}/${shareToken}`;
         notification = createUploadNotification(metadata.folderName, manifest.files, completedShareUrl);
       });

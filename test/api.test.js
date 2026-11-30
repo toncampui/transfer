@@ -62,9 +62,13 @@ test("accepts multipart files and returns a downloadable share link", async () =
     sendUploadNotification: async (notification) => {
       notifications.push(notification);
     }
-  }, async (baseUrl) => {
+  }, async (baseUrl, storageDirectory) => {
     const formData = new FormData();
     formData.append("folderName", "<Summer & friends>");
+    formData.append("name", "Ada Lovelace");
+    formData.append("email", "ada@example.test");
+    formData.append("message", "The final files are ready.");
+    formData.append("reference", "project-42");
     formData.append("files", new Blob(["data"]), "../notes.txt");
     formData.append("files", new Blob([]), "empty.bin");
 
@@ -84,6 +88,29 @@ test("accepts multipart files and returns a downloadable share link", async () =
     }]);
 
     const token = new URL(shareUrl).pathname.slice(1);
+    const rootEntries = await readdir(storageDirectory, { withFileTypes: true });
+    const archiveEntries = rootEntries.filter((entry) =>
+      entry.isDirectory() && /^\d{8}_\d{6}_Summer_friends$/.test(entry.name)
+    );
+    assert.equal(archiveEntries.length, 1);
+    const archiveDirectory = path.join(storageDirectory, archiveEntries[0].name);
+    assert.deepEqual((await readdir(archiveDirectory)).sort(), ["empty.bin", "info.txt", "notes.txt"]);
+    assert.equal(await readFile(path.join(archiveDirectory, "notes.txt"), "utf8"), "data");
+    assert.equal((await readFile(path.join(archiveDirectory, "empty.bin"))).byteLength, 0);
+    const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
+    assert.match(info, new RegExp(`Token: ${token}`));
+    assert.match(info, /Data: \d{4}-\d{2}-\d{2}T/);
+    assert.match(info, /Nom: Ada Lovelace/);
+    assert.match(info, /Correu: ada@example\.test/);
+    assert.match(info, /Missatge: The final files are ready\./);
+    assert.match(info, /- reference: project-42/);
+    assert.match(info, /- notes\.txt \(4 bytes\)/);
+    assert.match(info, /- empty\.bin \(0 bytes\)/);
+    assert.deepEqual(
+      (await readdir(path.join(storageDirectory, "shares", token))).sort(),
+      ["files", "manifest.json", "upload.json"]
+    );
+
     const sharePage = await fetch(`${baseUrl}/${token}`);
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
@@ -133,6 +160,28 @@ test("accepts multipart files and returns a downloadable share link", async () =
     const download = await fetch(`${baseUrl}/${token}/arxiu/${fileId}`);
     assert.equal(download.status, 200);
     assert.equal(await download.text(), "data");
+  });
+});
+
+test("preserves duplicate uploads named info.txt beside the generated metadata file", async () => {
+  await withApi({}, async (baseUrl, storageDirectory) => {
+    const formData = new FormData();
+    formData.append("files", new Blob(["first"]), "info.txt");
+    formData.append("files", new Blob(["second"]), "info.txt");
+
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(response.status, 201);
+    const { shareUrl } = await response.json();
+    const token = new URL(shareUrl).pathname.slice(1);
+    const archiveName = (await readdir(storageDirectory)).find((name) =>
+      /^\d{8}_\d{6}_Transfer$/.test(name)
+    );
+    assert.ok(archiveName);
+    const archiveDirectory = path.join(storageDirectory, archiveName);
+    const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
+    assert.match(info, new RegExp(`Token: ${token}`));
+    assert.equal(await readFile(path.join(archiveDirectory, "info (2).txt"), "utf8"), "first");
+    assert.equal(await readFile(path.join(archiveDirectory, "info (3).txt"), "utf8"), "second");
   });
 });
 
@@ -293,6 +342,18 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(notifications[0].files.length, 2);
 
     const token = new URL(shareUrl).pathname.slice(1);
+    const archiveEntries = (await readdir(storageDirectory, { withFileTypes: true })).filter((entry) =>
+      entry.isDirectory() && /^\d{8}_\d{6}_Summer_friends/.test(entry.name)
+    );
+    assert.equal(archiveEntries.length, 1);
+    const archiveDirectory = path.join(storageDirectory, archiveEntries[0].name);
+    assert.equal(await readFile(path.join(archiveDirectory, "<unsafe>.txt"), "utf8"), "abcdef");
+    assert.equal(await readFile(path.join(archiveDirectory, "empty.bin"), "utf8"), "");
+    const info = await readFile(path.join(archiveDirectory, "info.txt"), "utf8");
+    assert.match(info, new RegExp(`Token: ${token}`));
+    assert.match(info, /- folderName: <Summer & friends>/);
+    assert.match(info, /- <unsafe>\.txt \(6 bytes\)/);
+
     const sharePage = await fetch(`${baseUrl}/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);

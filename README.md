@@ -37,7 +37,7 @@ Opening a returned `https://transfer.tonicamacho.pro/:token` link displays a res
 
 The API also retains the chunked endpoints at `POST /api/transfers`, `PUT /api/transfers/:uploadId/files/:fileId/chunks/:chunkIndex`, and `POST /api/transfers/:uploadId/complete` for clients that need chunked uploads.
 
-Completed folders stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Incomplete uploads are removed after 24 hours.
+Completed shares stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Each completed upload also creates a separate archive folder directly under `UPLOAD_DIR`, named `YYYYMMDD_hhmmss_<sanitized-folder-name>` using UTC time. It contains copies of the uploaded files and an `info.txt` with the share token, upload date, form fields, sender details when supplied, and file list. This archive is separate from `shares/`, so it does not affect the share manifest or web gallery. Incomplete uploads are removed after 24 hours.
 
 After a successful upload, the API emails the folder name, file names and sizes, and share link to `NOTIFICATION_EMAIL`. Mail delivery failures are logged and reported to the upload page without marking the completed upload as failed.
 
