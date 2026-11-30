@@ -253,7 +253,7 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
   }, async (baseUrl, storageDirectory) => {
     const health = await fetch(`${baseUrl}/api/health`);
     assert.equal(health.status, 200);
-    assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: true });
+    assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: true, smtpConfigured: true });
 
     const creation = await createTransfer(baseUrl, [
       { name: "../../<unsafe>.txt", size: 6 },
@@ -333,7 +333,7 @@ test("enforces the free-space reserve before creating transfers and accepting ch
 test("refuses to create transfers until a public URL is configured", async () => {
   await withApi({ publicBaseUrl: "" }, async (baseUrl) => {
     const health = await fetch(`${baseUrl}/api/health`);
-    assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: false });
+    assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: false, smtpConfigured: false });
 
     const creation = await createTransfer(baseUrl, [{ name: "file.bin", size: 0 }]);
     assert.equal(creation.status, 503);

@@ -23,6 +23,7 @@ The public page remains static on GitHub Pages. This Node.js API runs on the Ras
 5. The frontend is configured to use the multipart API at `https://api.transfer.tonicamacho.pro`; local `localhost` pages use `http://127.0.0.1:3000`.
 
 Check that the API is reachable at `https://YOUR_API_HOST/api/health`; it should return JSON with `ok: true` and `publicUrlConfigured: true`.
+The health response also includes `smtpConfigured`. It must be `true` for upload notification emails. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `NOTIFICATION_EMAIL`, then restart the API process.
 
 ## Local checks
 

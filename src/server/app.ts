@@ -764,7 +764,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   });
 
   app.get("/api/health", (_request, response) => {
-    response.json({ ok: true, publicUrlConfigured: Boolean(publicBaseUrl) });
+    response.json({
+      ok: true,
+      publicUrlConfigured: Boolean(publicBaseUrl),
+      smtpConfigured: Boolean(sendUploadNotification)
+    });
   });
 
   app.post("/api/transfers", createTransferLimiter, async (request, response, next) => {
