@@ -20,7 +20,7 @@ The public page remains static on GitHub Pages. This Node.js API runs on the Ras
    ```
 
 4. Configure the Cloudflare Tunnel hostname to forward to `http://127.0.0.1:3000`. Do not expose the Pi by opening a router port.
-5. The frontend is configured to use the chunked API at `https://api.transfer.tonicamacho.pro`; local `localhost` pages use `http://127.0.0.1:3000`.
+5. The frontend is configured to use the multipart API at `https://api.transfer.tonicamacho.pro`; local `localhost` pages use `http://127.0.0.1:3000`.
 
 Check that the API is reachable at `https://YOUR_API_HOST/api/health`; it should return JSON with `ok: true` and `publicUrlConfigured: true`.
 
@@ -30,7 +30,9 @@ Run `npm ci` and `npm test` to install dependencies and exercise the upload, sha
 
 The API source is TypeScript under `src/server/`; the browser upload helper is in `src/client/upload.ts` and compiles to the static `assets/upload.js` file used by GitHub Pages. `npm run build` compiles both, `npm run typecheck` checks them, and `npm start` builds before launching the server. Keep `dist/` out of Git; it is generated during install/run.
 
-The frontend creates a transfer with `POST /api/transfers`, sends each file in sequential `PUT /api/transfers/:uploadId/files/:fileId/chunks/:chunkIndex` requests, and calls `POST /api/transfers/:uploadId/complete` after all chunks succeed. The API returns the `shareUrl` only after it verifies the complete files and publishes the folder. The client reports byte progress while uploading and displays the link on confirmation. The API allows up to 100 files and 2 GiB per file; a proxy or tunnel must permit request bodies at least as large as the configured chunk size (8 MiB by default).
+The frontend sends one `multipart/form-data` request to `POST /upload`, with the folder name in `folderName` and each file in a `files` field. The API streams files to disk, publishes the folder, and returns its `shareUrl` only after the upload succeeds. The interface shows an indeterminate upload status because Fetch does not expose upload progress. The server allows up to 100 files and 2 GiB per file, but the proxy or tunnel may impose a lower limit on the complete multipart request body.
+
+The API also retains the chunked endpoints at `POST /api/transfers`, `PUT /api/transfers/:uploadId/files/:fileId/chunks/:chunkIndex`, and `POST /api/transfers/:uploadId/complete` for clients that need chunked uploads.
 
 Completed folders stay on disk until manually deleted. Remove a folder's directory under `UPLOAD_DIR/shares/` to delete its files and invalidate its share link. Incomplete uploads are removed after 24 hours.
 

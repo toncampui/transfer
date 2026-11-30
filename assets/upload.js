@@ -13,66 +13,25 @@ function getApiBaseUrl() {
     return (configured || "https://api.transfer.tonicamacho.pro").replace(/\/+$/, "");
 }
 export const API_BASE_URL = getApiBaseUrl();
-export async function pujarArxius(arxius, folderName, fetchRequest = fetch, onProgress) {
+export async function pujarArxius(arxius, folderName, fetchRequest = fetch) {
     const files = Array.from(arxius);
     if (files.length === 0)
         throw new Error("Cal seleccionar almenys un arxiu.");
-    const totalBytes = files.reduce((total, file) => total + file.size, 0);
-    let uploadedBytes = 0;
-    let completedChunks = 0;
-    const reportProgress = (phase, totalChunks) => {
-        const percentage = totalBytes > 0
-            ? Math.floor((uploadedBytes / totalBytes) * 100)
-            : Math.floor((completedChunks / totalChunks) * 100);
-        onProgress?.({ phase, percentage, uploadedBytes, totalBytes });
-    };
-    const createResponse = await fetchRequest(`${API_BASE_URL}/api/transfers`, {
+    const formData = new FormData();
+    if (folderName)
+        formData.append("folderName", folderName);
+    for (const file of files)
+        formData.append("files", file);
+    const response = await fetchRequest(`${API_BASE_URL}/upload`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            folderName,
-            files: files.map(({ name, size }) => ({ name, size }))
-        })
+        body: formData
     });
-    if (!createResponse.ok)
-        throw await createApiError(createResponse);
-    const sessionValue = await createResponse.json();
-    if (!isUploadSession(sessionValue) || sessionValue.files.length !== files.length) {
-        throw new Error("El servidor no ha retornat una sessió de pujada vàlida.");
+    if (!response.ok)
+        throw await createApiError(response);
+    const result = await response.json().catch(() => ({}));
+    if (isRecord(result) && result.ok === false) {
+        throw new Error(typeof result.error === "string" ? result.error : "El servidor no ha confirmat l'enviament.");
     }
-    const session = sessionValue;
-    const totalChunks = session.files.reduce((total, file) => total + file.chunkCount, 0);
-    for (const [index, file] of files.entries()) {
-        const uploadFile = session.files[index];
-        if (!uploadFile)
-            throw new Error("El servidor no ha retornat la informació d'un arxiu.");
-        const expectedChunks = Math.max(1, Math.ceil(file.size / session.chunkSize));
-        if (uploadFile.chunkCount !== expectedChunks) {
-            throw new Error("El servidor ha retornat una mida de blocs no vàlida.");
-        }
-        for (let chunkIndex = 0; chunkIndex < uploadFile.chunkCount; chunkIndex += 1) {
-            const start = chunkIndex * session.chunkSize;
-            const end = Math.min(start + session.chunkSize, file.size);
-            const chunk = file.slice(start, end);
-            const chunkResponse = await fetchRequest(`${API_BASE_URL}/api/transfers/${session.uploadId}/files/${uploadFile.id}/chunks/${chunkIndex}`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/octet-stream" },
-                body: chunk
-            });
-            if (!chunkResponse.ok)
-                throw await createApiError(chunkResponse);
-            uploadedBytes += chunk.size;
-            completedChunks += 1;
-            reportProgress("uploading", totalChunks);
-        }
-    }
-    reportProgress("finalizing", totalChunks);
-    const completeResponse = await fetchRequest(`${API_BASE_URL}/api/transfers/${session.uploadId}/complete`, {
-        method: "POST"
-    });
-    if (!completeResponse.ok)
-        throw await createApiError(completeResponse);
-    const result = await completeResponse.json();
     if (!isUploadResponse(result)) {
         throw new Error("El servidor no ha confirmat l'enllaç de la carpeta.");
     }
@@ -96,21 +55,6 @@ async function createApiError(response) {
 }
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isUploadSession(value) {
-    return isRecord(value) &&
-        typeof value.uploadId === "string" &&
-        /^[a-f0-9]{32}$/.test(value.uploadId) &&
-        typeof value.chunkSize === "number" &&
-        Number.isSafeInteger(value.chunkSize) &&
-        value.chunkSize > 0 &&
-        Array.isArray(value.files) &&
-        value.files.every((file) => isRecord(file) &&
-            typeof file.id === "string" &&
-            /^[a-f0-9]{32}$/.test(file.id) &&
-            typeof file.chunkCount === "number" &&
-            Number.isSafeInteger(file.chunkCount) &&
-            file.chunkCount > 0);
 }
 function isUploadResponse(value) {
     return isRecord(value) &&

@@ -56,6 +56,46 @@ async function uploadChunk(baseUrl, uploadId, fileId, chunkIndex, data) {
   });
 }
 
+test("accepts multipart files and returns a downloadable share link", async () => {
+  await withApi({}, async (baseUrl) => {
+    const formData = new FormData();
+    formData.append("folderName", "<Summer & friends>");
+    formData.append("files", new Blob(["data"]), "../notes.txt");
+    formData.append("files", new Blob([]), "empty.bin");
+
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+    assert.equal(response.status, 201);
+    const { shareUrl } = await response.json();
+    assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
+
+    const token = new URL(shareUrl).pathname.split("/").at(-1);
+    const sharePage = await fetch(`${baseUrl}/share/${token}`);
+    const html = await sharePage.text();
+    assert.equal(sharePage.status, 200);
+    assert.match(html, /&lt;Summer &amp; friends&gt;/);
+    assert.match(html, /notes\.txt/);
+    assert.match(html, /empty\.bin/);
+
+    const fileId = html.match(new RegExp(`/api/transfers/${token}/files/([a-f0-9]{32})`))?.[1];
+    assert.ok(fileId);
+    const download = await fetch(`${baseUrl}/api/transfers/${token}/files/${fileId}`);
+    assert.equal(download.status, 200);
+    assert.equal(await download.text(), "data");
+  });
+});
+
+test("rejects oversized multipart files and removes partial uploads", async () => {
+  await withApi({}, async (baseUrl, storageDirectory) => {
+    const formData = new FormData();
+    formData.append("files", new Blob(["123456789"]), "large.bin");
+
+    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
+
+    assert.equal(response.status, 413);
+    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
+  });
+});
+
 test("creates a share link after chunked uploads and serves exact file bytes", async () => {
   await withApi({ corsOrigins: ["https://toncampui.github.io"] }, async (baseUrl) => {
     const health = await fetch(`${baseUrl}/api/health`);
