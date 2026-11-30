@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFile, copyFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, link, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -207,12 +207,19 @@ async function createUploadArchive(
       ...file,
       archivedName: uniqueArchiveFileName(file.name, usedNames)
     }));
-    const copyResults = await Promise.allSettled(archivedFiles.map((file) =>
-      copyFile(
-        path.join(sourceFilesDirectory, `${file.id}.part`),
-        path.join(archiveDirectory, file.archivedName)
-      )
-    ));
+    const copyResults = await Promise.allSettled(archivedFiles.map(async (file) => {
+  const sourcePath = path.join(sourceFilesDirectory, `${file.id}.part`);
+  const targetPath = path.join(archiveDirectory, file.archivedName);
+  try {
+    await link(sourcePath, targetPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "EXDEV") {
+      await copyFile(sourcePath, targetPath);
+    } else {
+      throw error;
+    }
+  }
+}));
     const failedCopy = copyResults.find((result) => result.status === "rejected");
     if (failedCopy?.status === "rejected") throw failedCopy.reason;
 
