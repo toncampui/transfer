@@ -101,6 +101,25 @@ test("accepts multipart files and returns a downloadable share link", async () =
     assert.match(catalanHtml, /ALTRES FITXERS/);
     assert.match(catalanHtml, /Descarregar/);
     assert.match(catalanHtml, /Transferència privada/);
+    assert.match(catalanHtml, /&lt;Summer &amp; friends&gt;/);
+    assert.match(catalanHtml, /notes\.txt/);
+    assert.match(catalanHtml, /empty\.bin/);
+    assert.equal(catalanPage.headers.get("content-language"), "ca");
+
+    const spanishPage = await fetch(`${baseUrl}/${token}?lang=es`, {
+      headers: { "Accept-Language": "en-US,en;q=0.9" }
+    });
+    const spanishHtml = await spanishPage.text();
+    assert.equal(spanishPage.status, 200);
+    assert.match(spanishHtml, /<html lang="es">/);
+    assert.match(spanishHtml, /ENTREGA DE ARCHIVOS/);
+    assert.match(spanishHtml, /OTROS ARCHIVOS/);
+    assert.match(spanishHtml, /Descargar/);
+    assert.match(spanishHtml, /Transferencia privada/);
+    assert.match(spanishHtml, /&lt;Summer &amp; friends&gt;/);
+    assert.match(spanishHtml, /notes\.txt/);
+    assert.match(spanishHtml, /empty\.bin/);
+    assert.equal(spanishPage.headers.get("content-language"), "es");
 
     const fileId = html.match(new RegExp(`/${token}/arxiu/([a-f0-9]{32})`))?.[1];
     assert.ok(fileId);

@@ -968,6 +968,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
           ? acceptedLanguage
           : "en";
       response.set("Cache-Control", "private, max-age=300");
+      response.set("Content-Language", language);
+      response.vary("Accept-Language");
       response.type("html").send(createSharePage(manifest, token, language));
     } catch (error) {
       next(error);
