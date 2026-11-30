@@ -1,9 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
-import type { Readable } from "node:stream";
-import busboy from "busboy";
 import cors from "cors";
 import express from "express";
 import type { ErrorRequestHandler } from "express";
@@ -310,58 +307,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     }
   }
 
-  async function writeMultipartFile(
-    fileStream: Readable & { truncated?: boolean },
-    filePath: string,
-    touchUpload: () => Promise<void>
-  ): Promise<number> {
-    let handle;
-    try {
-      handle = await open(filePath, "wx", 0o600);
-    } catch (error) {
-      fileStream.resume();
-      throw error;
-    }
-
-    let size = 0;
-    let uploadError: Error | undefined;
-    try {
-      for await (const chunk of fileStream) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        size += buffer.length;
-        if (uploadError) continue;
-        if (size > maximumFileBytes) {
-          uploadError = new HttpError(413, "A file exceeds the configured size limit.");
-          continue;
-        }
-
-        try {
-          await withDiskWriteLock(async () => {
-            const freeBytes = await getAvailableBytes();
-            if (freeBytes - buffer.length < minimumFreeBytes) {
-              throw new HttpError(507, "Not enough free storage space for this upload.");
-            }
-            await touchUpload();
-            let written = 0;
-            while (written < buffer.length) {
-              const result = await handle.write(buffer, written, buffer.length - written, null);
-              if (result.bytesWritten === 0) throw new Error("Could not write the complete upload chunk.");
-              written += result.bytesWritten;
-            }
-          });
-        } catch (error) {
-          uploadError = error instanceof Error ? error : new Error("File upload failed.");
-        }
-      }
-
-      if (fileStream.truncated) uploadError ??= new HttpError(413, "A file exceeds the configured size limit.");
-      if (uploadError) throw uploadError;
-      return size;
-    } finally {
-      await handle.close();
-    }
-  }
-
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
@@ -380,7 +325,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     origin(origin, callback) {
       callback(null, !origin || corsOrigins.includes(origin));
     },
-    methods: ["GET", "POST", "PUT", "OPTIONS"],
+    methods: ["GET", "HEAD", "POST", "PUT", "OPTIONS"],
     allowedHeaders: ["Content-Type"],
     maxAge: 86400
   }));
@@ -397,111 +342,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     limit: 10,
     standardHeaders: "draft-8",
     legacyHeaders: false
-  });
-
-  app.post("/upload", createTransferLimiter, async (request, response, next) => {
-    let uploadDirectory: string | undefined;
-    try {
-      if (!publicBaseUrl) throw new HttpError(503, "PUBLIC_BASE_URL is not configured.");
-      if (!request.is("multipart/form-data")) {
-        throw new HttpError(400, "Expected a multipart/form-data request.");
-      }
-
-      await mkdir(incomingDirectory, { recursive: true });
-      await mkdir(sharesDirectory, { recursive: true });
-      if (await getAvailableBytes() < minimumFreeBytes) {
-        throw new HttpError(507, "The storage device is below its free-space reserve.");
-      }
-
-      const uploadId = randomHex();
-      const token = randomBytes(32).toString("base64url");
-      uploadDirectory = path.join(incomingDirectory, uploadId);
-      const filesDirectory = path.join(uploadDirectory, "files");
-      const markerPath = path.join(uploadDirectory, "upload.json");
-      await mkdir(filesDirectory, { recursive: true });
-
-      let lastTouched = Date.now();
-      const touchUpload = async (): Promise<void> => {
-        if (Date.now() - lastTouched < 60_000) return;
-        lastTouched = Date.now();
-        await writeJsonAtomically(markerPath, { updatedAt: lastTouched });
-      };
-      await writeJsonAtomically(markerPath, { updatedAt: lastTouched });
-
-      const files: ShareFile[] = [];
-      const fileTasks: Promise<void>[] = [];
-      let folderName = "Transfer";
-      let uploadError: Error | undefined;
-      const parser = busboy({
-        headers: request.headers,
-        limits: {
-          fields: 1,
-          files: MAX_FILES_PER_TRANSFER,
-          parts: MAX_FILES_PER_TRANSFER + 1,
-          fileSize: Math.min(maximumFileBytes + 1, Number.MAX_SAFE_INTEGER)
-        }
-      });
-
-      const rejectUpload = (error: Error): void => {
-        uploadError ??= error;
-      };
-
-      parser.on("field", (fieldName, value, info) => {
-        if (fieldName !== "folderName" || info.valueTruncated) {
-          rejectUpload(new HttpError(400, "Only a folderName field is accepted."));
-          return;
-        }
-        folderName = sanitizedFolderName(value) || "Transfer";
-      });
-      parser.on("file", (fieldName, fileStream, info) => {
-        if (uploadError) {
-          fileStream.resume();
-          return;
-        }
-        if (fieldName !== "files") {
-          fileStream.resume();
-          rejectUpload(new HttpError(400, "Files must be submitted in the 'files' field."));
-          return;
-        }
-
-        const file: ShareFile = {
-          id: randomHex(),
-          name: sanitizedFileName(info.filename ?? "file"),
-          size: 0
-        };
-        files.push(file);
-        const task = writeMultipartFile(fileStream, path.join(filesDirectory, `${file.id}.part`), touchUpload)
-          .then((size) => { file.size = size; })
-          .catch((error: unknown) => {
-            uploadError ??= error instanceof Error ? error : new Error("File upload failed.");
-          });
-        fileTasks.push(task);
-      });
-      parser.on("fieldsLimit", () => rejectUpload(new HttpError(400, "Too many multipart fields.")));
-      parser.on("filesLimit", () => rejectUpload(new HttpError(400, "Too many files in one upload.")));
-      parser.on("partsLimit", () => rejectUpload(new HttpError(400, "Too many multipart parts.")));
-
-      try {
-        await pipeline(request, parser);
-      } catch (error) {
-        uploadError ??= error instanceof Error ? error : new Error("Multipart upload failed.");
-      }
-      await Promise.all(fileTasks);
-      if (uploadError) throw uploadError;
-      if (files.length === 0) throw new HttpError(400, "At least one file is required.");
-
-      const manifest: ShareManifest = {
-        folderName,
-        createdAt: Date.now(),
-        files
-      };
-      await writeJsonAtomically(path.join(uploadDirectory, "manifest.json"), manifest);
-      await rename(uploadDirectory, path.join(sharesDirectory, token));
-      response.status(201).json({ shareUrl: `${publicBaseUrl}/share/${token}` });
-    } catch (error) {
-      if (uploadDirectory) await rm(uploadDirectory, { recursive: true, force: true });
-      next(error);
-    }
   });
 
   app.get("/api/health", (_request, response) => {
@@ -562,6 +402,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       response.status(201).json({
         uploadId,
         chunkSize: chunkSizeBytes,
+        shareUrl: `${publicBaseUrl}/share/${token}`,
         files: files.map(({ id, chunkCount }) => ({ id, chunkCount }))
       });
     } catch (error) {

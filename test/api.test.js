@@ -57,7 +57,11 @@ async function uploadChunk(baseUrl, uploadId, fileId, chunkIndex, data) {
 }
 
 test("creates a share link after chunked uploads and serves exact file bytes", async () => {
-  await withApi({}, async (baseUrl) => {
+  await withApi({ corsOrigins: ["https://toncampui.github.io"] }, async (baseUrl) => {
+    const health = await fetch(`${baseUrl}/api/health`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: true });
+
     const creation = await createTransfer(baseUrl, [
       { name: "../../<unsafe>.txt", size: 6 },
       { name: "empty.bin", size: 0 }
@@ -65,6 +69,7 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(creation.status, 201);
     const plan = await creation.json();
     assert.equal(plan.chunkSize, 4);
+    assert.match(plan.shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
     assert.deepEqual(plan.files.map((file) => file.chunkCount), [2, 1]);
 
     const incomplete = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
@@ -80,9 +85,16 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     const completion = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
     assert.equal(completion.status, 201);
     const { shareUrl } = await completion.json();
+    assert.equal(shareUrl, plan.shareUrl);
     assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
 
     const token = new URL(shareUrl).pathname.split("/").at(-1);
+    const shareHead = await fetch(`${baseUrl}/share/${token}`, {
+      method: "HEAD",
+      headers: { Origin: "https://toncampui.github.io" }
+    });
+    assert.equal(shareHead.status, 200);
+    assert.equal(shareHead.headers.get("access-control-allow-origin"), "https://toncampui.github.io");
     const sharePage = await fetch(`${baseUrl}/share/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
@@ -99,60 +111,6 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     const emptyFile = await fetch(`${baseUrl}/api/transfers/${token}/files/${plan.files[1].id}`);
     assert.equal(emptyFile.status, 200);
     assert.equal((await emptyFile.arrayBuffer()).byteLength, 0);
-  });
-});
-
-test("accepts multipart files and returns a downloadable share link", async () => {
-  await withApi({ maximumFileBytes: 64 }, async (baseUrl, storageDirectory) => {
-    const formData = new FormData();
-    formData.append("folderName", "Multipart folder");
-    formData.append("files", new Blob([Buffer.from("multipart data")]), "../notes.txt");
-    formData.append("files", new Blob([Buffer.from("second file")]), "second.txt");
-
-    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
-    assert.equal(response.status, 201);
-    const { shareUrl } = await response.json();
-    assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
-
-    const token = new URL(shareUrl).pathname.split("/").at(-1);
-    const sharePage = await fetch(`${baseUrl}/share/${token}`);
-    const html = await sharePage.text();
-    assert.match(html, /Multipart folder/);
-    assert.match(html, /notes\.txt/);
-
-    const manifestPath = path.join(storageDirectory, "shares", token, "manifest.json");
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    assert.deepEqual(manifest.files.map((file) => file.name), ["notes.txt", "second.txt"]);
-    const downloaded = await fetch(`${baseUrl}/api/transfers/${token}/files/${manifest.files[0].id}`);
-    assert.equal(await downloaded.text(), "multipart data");
-  });
-});
-
-test("rejects malformed or oversized multipart uploads without keeping partial data", async () => {
-  await withApi({}, async (baseUrl, storageDirectory) => {
-    const formData = new FormData();
-    formData.append("notFiles", new Blob([Buffer.from("unexpected")]), "unexpected.txt");
-    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
-    assert.equal(response.status, 400);
-    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
-  });
-
-  await withApi({}, async (baseUrl, storageDirectory) => {
-    const formData = new FormData();
-    formData.append("files", new Blob([Buffer.alloc(9)]), "too-large.bin");
-    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
-    assert.equal(response.status, 413);
-    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
-  });
-});
-
-test("enforces the disk reserve during multipart uploads", async () => {
-  await withApi({ minimumFreeBytes: 4, getAvailableBytes: async () => 5 }, async (baseUrl, storageDirectory) => {
-    const formData = new FormData();
-    formData.append("files", new Blob([Buffer.from("data")]), "file.txt");
-    const response = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
-    assert.equal(response.status, 507);
-    assert.deepEqual(await readdir(path.join(storageDirectory, ".incoming")), []);
   });
 });
 
@@ -179,13 +137,11 @@ test("enforces the free-space reserve before creating transfers and accepting ch
 
 test("refuses to create transfers until a public URL is configured", async () => {
   await withApi({ publicBaseUrl: "" }, async (baseUrl) => {
+    const health = await fetch(`${baseUrl}/api/health`);
+    assert.deepEqual(await health.json(), { ok: true, publicUrlConfigured: false });
+
     const creation = await createTransfer(baseUrl, [{ name: "file.bin", size: 0 }]);
     assert.equal(creation.status, 503);
-
-    const formData = new FormData();
-    formData.append("files", new Blob([Buffer.from("file")]), "file.txt");
-    const multipart = await fetch(`${baseUrl}/upload`, { method: "POST", body: formData });
-    assert.equal(multipart.status, 503);
   });
 });
 

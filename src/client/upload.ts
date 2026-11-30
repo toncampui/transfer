@@ -19,8 +19,11 @@ export interface UploadProgress {
 interface UploadSession {
   uploadId: string;
   chunkSize: number;
+  shareUrl?: string;
   files: Array<{ id: string; chunkCount: number }>;
 }
+
+const MAX_CHUNK_ATTEMPTS = 3;
 
 export class UploadError extends Error {
   readonly status: number;
@@ -90,15 +93,11 @@ export async function pujarArxius(
       const start = chunkIndex * session.chunkSize;
       const end = Math.min(start + session.chunkSize, file.size);
       const chunk = file.slice(start, end);
-      const chunkResponse = await fetchRequest(
+      await uploadChunkWithRetry(
         `${API_BASE_URL}/api/transfers/${session.uploadId}/files/${uploadFile.id}/chunks/${chunkIndex}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/octet-stream" },
-          body: chunk
-        }
+        chunk,
+        fetchRequest
       );
-      if (!chunkResponse.ok) throw await createApiError(chunkResponse);
 
       uploadedBytes += chunk.size;
       completedChunks += 1;
@@ -107,16 +106,91 @@ export async function pujarArxius(
   }
 
   reportProgress("finalizing", totalChunks);
-  const completeResponse = await fetchRequest(`${API_BASE_URL}/api/transfers/${session.uploadId}/complete`, {
-    method: "POST"
-  });
-  if (!completeResponse.ok) throw await createApiError(completeResponse);
+  const sessionShareUrl = session.shareUrl;
+  let completeResponse: Response;
+  try {
+    completeResponse = await fetchRequest(`${API_BASE_URL}/api/transfers/${session.uploadId}/complete`, {
+      method: "POST"
+    });
+  } catch (error) {
+    if (error instanceof TypeError && sessionShareUrl &&
+        await isSharePublished(sessionShareUrl, fetchRequest)) {
+      return { shareUrl: sessionShareUrl };
+    }
+    throw error;
+  }
+  if (!completeResponse.ok) {
+    const error = await createApiError(completeResponse);
+    if (sessionShareUrl && await isSharePublished(sessionShareUrl, fetchRequest)) {
+      return { shareUrl: sessionShareUrl };
+    }
+    throw error;
+  }
 
-  const result: unknown = await completeResponse.json();
+  let result: unknown;
+  try {
+    result = await completeResponse.json();
+  } catch (error) {
+    if ((error instanceof SyntaxError || error instanceof TypeError) &&
+        sessionShareUrl && await isSharePublished(sessionShareUrl, fetchRequest)) {
+      return { shareUrl: sessionShareUrl };
+    }
+    throw error;
+  }
   if (!isUploadResponse(result)) {
+    if (sessionShareUrl && await isSharePublished(sessionShareUrl, fetchRequest)) {
+      return { shareUrl: sessionShareUrl };
+    }
     throw new Error("El servidor no ha confirmat l'enllaç de la carpeta.");
   }
   return result;
+}
+
+async function uploadChunkWithRetry(
+  url: string,
+  chunk: Blob,
+  fetchRequest: typeof fetch
+): Promise<void> {
+  for (let attempt = 0; attempt < MAX_CHUNK_ATTEMPTS; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetchRequest(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: chunk
+      });
+    } catch (error) {
+      if (!(error instanceof TypeError) || attempt === MAX_CHUNK_ATTEMPTS - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+      continue;
+    }
+
+    if (response.ok) return;
+    const error = await createApiError(response);
+    if (![500, 502, 503, 504].includes(response.status) || attempt === MAX_CHUNK_ATTEMPTS - 1) {
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+  }
+}
+
+async function isSharePublished(
+  shareUrl: string | undefined,
+  fetchRequest: typeof fetch
+): Promise<boolean> {
+  if (!shareUrl) return false;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetchRequest(shareUrl, { method: "HEAD", cache: "no-store" });
+      if (response.ok) return true;
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
 }
 
 async function createApiError(response: Response): Promise<UploadError> {
@@ -144,6 +218,8 @@ function isUploadSession(value: unknown): value is UploadSession {
     typeof value.chunkSize === "number" &&
     Number.isSafeInteger(value.chunkSize) &&
     value.chunkSize > 0 &&
+    (!("shareUrl" in value) ||
+      typeof value.shareUrl === "string" && isApiShareUrl(value.shareUrl)) &&
     Array.isArray(value.files) &&
     value.files.every((file) =>
       isRecord(file) &&

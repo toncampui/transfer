@@ -11,6 +11,7 @@ test("creates a transfer, uploads every chunk, and returns the completed share l
   const session = {
     uploadId: "a".repeat(32),
     chunkSize: 4,
+    shareUrl: "https://transfer.tonicamacho.pro/share/example",
     files: [
       { id: "b".repeat(32), chunkCount: 2 },
       { id: "c".repeat(32), chunkCount: 1 }
@@ -81,6 +82,70 @@ test("uploads an empty file as one empty chunk", async () => {
 
   assert.equal(requests[1].options.body.size, 0);
   assert.match(requests[1].url, /\/chunks\/0$/);
+});
+
+test("retries a chunk after a lost response", async () => {
+  const file = new File(["data"], "file.txt");
+  const session = {
+    uploadId: "4".repeat(32),
+    chunkSize: 4,
+    files: [{ id: "5".repeat(32), chunkCount: 1 }]
+  };
+  let chunkAttempts = 0;
+  const fetchRequest = async (url, options) => {
+    if (url.endsWith("/api/transfers")) {
+      return new Response(JSON.stringify(session), { status: 201 });
+    }
+    if (options.method === "PUT") {
+      chunkAttempts += 1;
+      if (chunkAttempts === 1) throw new TypeError("Connection closed after receiving the chunk.");
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ shareUrl: "https://transfer.tonicamacho.pro/share/retried" }), {
+      status: 201
+    });
+  };
+
+  const result = await pujarArxius([file], "Test folder", fetchRequest);
+
+  assert.equal(chunkAttempts, 2);
+  assert.equal(result.shareUrl, "https://transfer.tonicamacho.pro/share/retried");
+});
+
+test("confirms a published share link when the completion response is lost", async () => {
+  const file = new File(["data"], "file.txt");
+  const shareUrl = "https://transfer.tonicamacho.pro/share/recovered";
+  const session = {
+    uploadId: "2".repeat(32),
+    chunkSize: 4,
+    shareUrl,
+    files: [{ id: "3".repeat(32), chunkCount: 1 }]
+  };
+  let probes = 0;
+  const requests = [];
+  const fetchRequest = async (url, options) => {
+    requests.push({ url, options });
+    if (url.endsWith("/api/transfers")) {
+      return new Response(JSON.stringify(session), { status: 201 });
+    }
+    if (options.method === "PUT") return new Response(null, { status: 204 });
+    if (url.endsWith("/complete")) throw new TypeError("Connection closed after completion.");
+    if (url === shareUrl && options.method === "HEAD") {
+      probes += 1;
+      return new Response(null, { status: probes === 1 ? 404 : 200 });
+    }
+    throw new Error(`Unexpected request: ${options.method} ${url}`);
+  };
+
+  const result = await pujarArxius([file], "Test folder", fetchRequest);
+
+  assert.deepEqual(result, { shareUrl });
+  assert.equal(probes, 2);
+  assert.equal(requests.at(-3).options.method, "POST");
+  assert.deepEqual(requests.at(-1), {
+    url: shareUrl,
+    options: { method: "HEAD", cache: "no-store" }
+  });
 });
 
 test("surfaces API errors and their status when a chunk fails", async () => {
