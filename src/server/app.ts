@@ -625,13 +625,14 @@ function parseShareManifest(serialized: string): ShareManifest {
 
 async function resolveShareManifest(
   storageDirectory: string,
-  legacySharesDirectory: string,
   token: unknown
 ): Promise<{ shareDirectory: string; manifest: ShareManifest }> {
   if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
 
-  for (const baseDirectory of [storageDirectory, legacySharesDirectory]) {
-    const shareDirectory = path.join(baseDirectory, token);
+  for (const shareDirectory of [
+    path.join(storageDirectory, token),
+    path.join(storageDirectory, "shares", token)
+  ]) {
     try {
       const manifest = parseShareManifest(await readFile(path.join(shareDirectory, "manifest.json"), "utf8"));
       return { shareDirectory, manifest };
@@ -675,7 +676,6 @@ async function resolveShareManifest(
 
 async function resolveShareFile(
   storageDirectory: string,
-  legacySharesDirectory: string,
   token: unknown,
   fileId: unknown
 ): Promise<{ shareDirectory: string; file: ShareFile }> {
@@ -683,7 +683,7 @@ async function resolveShareFile(
     throw new HttpError(404, "File not found.");
   }
 
-  const { shareDirectory, manifest } = await resolveShareManifest(storageDirectory, legacySharesDirectory, token);
+  const { shareDirectory, manifest } = await resolveShareManifest(storageDirectory, token);
   const file = manifest.files.find((entry) => entry.id === fileId);
   if (!file) throw new HttpError(404, "File not found.");
   return { shareDirectory, file };
@@ -777,7 +777,6 @@ export async function cleanArchiveMetadata(storageDirectory: string, now = Date.
 export function createApp(options: CreateAppOptions = {}): express.Express {
   const storageDirectory = path.resolve(options.storageDirectory ?? process.env.UPLOAD_DIR ?? "./data/uploads");
   const incomingDirectory = path.join(storageDirectory, ".incoming");
-  const legacySharesDirectory = path.join(storageDirectory, "shares");
   const publicBaseUrl = (options.publicBaseUrl ?? process.env.PUBLIC_BASE_URL ?? "").replace(/\/+$/, "");
   const shareBaseUrl = (options.shareBaseUrl ?? process.env.SHARE_BASE_URL ?? publicBaseUrl).replace(/\/+$/, "");
   const corsOrigins = options.corsOrigins ?? (process.env.CORS_ORIGINS ?? "https://toncampui.github.io")
@@ -1260,7 +1259,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     try {
       const token = request.params.token;
       if (!isShareToken(token)) throw new HttpError(404, "Folder not found.");
-      const { manifest } = await resolveShareManifest(storageDirectory, legacySharesDirectory, token);
+      const { manifest } = await resolveShareManifest(storageDirectory, token);
       const queryLanguage = typeof request.query.lang === "string"
         ? request.query.lang.toLowerCase()
         : undefined;
@@ -1292,7 +1291,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     try {
       const { shareDirectory, file } = await resolveShareFile(
         storageDirectory,
-        legacySharesDirectory,
         request.params.token,
         request.params.fileId
       );
@@ -1318,7 +1316,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     try {
       const { shareDirectory, file } = await resolveShareFile(
         storageDirectory,
-        legacySharesDirectory,
         request.params.token,
         request.params.fileId
       );
