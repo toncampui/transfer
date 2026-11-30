@@ -11,7 +11,6 @@ test("creates a transfer, uploads every chunk, and returns the completed share l
   const session = {
     uploadId: "a".repeat(32),
     chunkSize: 4,
-    shareUrl: "https://transfer.tonicamacho.pro/share/example",
     files: [
       { id: "b".repeat(32), chunkCount: 2 },
       { id: "c".repeat(32), chunkCount: 1 }
@@ -84,7 +83,7 @@ test("uploads an empty file as one empty chunk", async () => {
   assert.match(requests[1].url, /\/chunks\/0$/);
 });
 
-test("retries a chunk after a lost response", async () => {
+test("does not retry a chunk after a lost response", async () => {
   const file = new File(["data"], "file.txt");
   const session = {
     uploadId: "4".repeat(32),
@@ -98,27 +97,21 @@ test("retries a chunk after a lost response", async () => {
     }
     if (options.method === "PUT") {
       chunkAttempts += 1;
-      if (chunkAttempts === 1) throw new TypeError("Connection closed after receiving the chunk.");
-      return new Response(null, { status: 204 });
+      throw new TypeError("Connection closed after receiving the chunk.");
     }
-    return new Response(JSON.stringify({ shareUrl: "https://transfer.tonicamacho.pro/share/retried" }), {
-      status: 201
-    });
+    throw new Error(`Unexpected request: ${options.method} ${url}`);
   };
 
-  const result = await pujarArxius([file], "Test folder", fetchRequest);
-
-  assert.equal(chunkAttempts, 2);
-  assert.equal(result.shareUrl, "https://transfer.tonicamacho.pro/share/retried");
+  await assert.rejects(() => pujarArxius([file], "Test folder", fetchRequest), TypeError);
+  assert.equal(chunkAttempts, 1);
 });
 
-test("confirms a published share link when the completion response is lost", async () => {
+test("does not probe a share link when the completion response is lost", async () => {
   const file = new File(["data"], "file.txt");
   const shareUrl = "https://transfer.tonicamacho.pro/share/recovered";
   const session = {
     uploadId: "2".repeat(32),
     chunkSize: 4,
-    shareUrl,
     files: [{ id: "3".repeat(32), chunkCount: 1 }]
   };
   let probes = 0;
@@ -137,15 +130,9 @@ test("confirms a published share link when the completion response is lost", asy
     throw new Error(`Unexpected request: ${options.method} ${url}`);
   };
 
-  const result = await pujarArxius([file], "Test folder", fetchRequest);
-
-  assert.deepEqual(result, { shareUrl });
-  assert.equal(probes, 2);
-  assert.equal(requests.at(-3).options.method, "POST");
-  assert.deepEqual(requests.at(-1), {
-    url: shareUrl,
-    options: { method: "HEAD", cache: "no-store" }
-  });
+  await assert.rejects(() => pujarArxius([file], "Test folder", fetchRequest), TypeError);
+  assert.equal(probes, 0);
+  assert.deepEqual(requests.map(({ options }) => options.method), ["POST", "PUT", "POST"]);
 });
 
 test("surfaces API errors and their status when a chunk fails", async () => {

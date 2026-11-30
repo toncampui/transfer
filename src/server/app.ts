@@ -325,7 +325,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     origin(origin, callback) {
       callback(null, !origin || corsOrigins.includes(origin));
     },
-    methods: ["GET", "HEAD", "POST", "PUT", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "OPTIONS"],
     allowedHeaders: ["Content-Type"],
     maxAge: 86400
   }));
@@ -402,7 +402,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
       response.status(201).json({
         uploadId,
         chunkSize: chunkSizeBytes,
-        shareUrl: `${publicBaseUrl}/share/${token}`,
         files: files.map(({ id, chunkCount }) => ({ id, chunkCount }))
       });
     } catch (error) {

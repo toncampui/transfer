@@ -69,7 +69,7 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     assert.equal(creation.status, 201);
     const plan = await creation.json();
     assert.equal(plan.chunkSize, 4);
-    assert.match(plan.shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
+    assert.equal("shareUrl" in plan, false);
     assert.deepEqual(plan.files.map((file) => file.chunkCount), [2, 1]);
 
     const incomplete = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
@@ -85,16 +85,9 @@ test("creates a share link after chunked uploads and serves exact file bytes", a
     const completion = await fetch(`${baseUrl}/api/transfers/${plan.uploadId}/complete`, { method: "POST" });
     assert.equal(completion.status, 201);
     const { shareUrl } = await completion.json();
-    assert.equal(shareUrl, plan.shareUrl);
     assert.match(shareUrl, /^https:\/\/files\.example\.test\/share\/[A-Za-z0-9_-]{43}$/);
 
     const token = new URL(shareUrl).pathname.split("/").at(-1);
-    const shareHead = await fetch(`${baseUrl}/share/${token}`, {
-      method: "HEAD",
-      headers: { Origin: "https://toncampui.github.io" }
-    });
-    assert.equal(shareHead.status, 200);
-    assert.equal(shareHead.headers.get("access-control-allow-origin"), "https://toncampui.github.io");
     const sharePage = await fetch(`${baseUrl}/share/${token}`, { headers: { "Accept-Language": "es-ES, en;q=0.8" } });
     const html = await sharePage.text();
     assert.equal(sharePage.status, 200);
