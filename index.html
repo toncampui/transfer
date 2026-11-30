@@ -741,6 +741,54 @@
         content: "";
       }
 
+      .upload-progress {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: min(320px, 100%);
+        margin: 4px auto 0;
+      }
+
+      .upload-progress[hidden] {
+        display: none;
+      }
+
+      .upload-progress progress {
+        flex: 1;
+        width: 100%;
+        height: 7px;
+        overflow: hidden;
+        border: 0;
+        border-radius: 999px;
+        background: #302b35;
+        color: #bd8aea;
+        accent-color: #bd8aea;
+      }
+
+      .upload-progress progress::-webkit-progress-bar {
+        border-radius: 999px;
+        background: #302b35;
+      }
+
+      .upload-progress progress::-webkit-progress-value {
+        border-radius: 999px;
+        background: #bd8aea;
+        transition: width 120ms linear;
+      }
+
+      .upload-progress progress::-moz-progress-bar {
+        border-radius: 999px;
+        background: #bd8aea;
+      }
+
+      .upload-progress span {
+        min-width: 34px;
+        color: #d0c6d9;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
       @keyframes transfer-spin {
         to {
           transform: rotate(360deg);
@@ -750,6 +798,12 @@
       @media (prefers-reduced-motion: reduce) {
         .status.is-uploading::before {
           animation: none;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .upload-progress progress::-webkit-progress-value {
+          transition: none;
         }
       }
 
@@ -1044,6 +1098,10 @@
           <div class="file-list" id="file-list" aria-live="polite"></div>
 
           <p class="status" id="status" role="status" aria-live="polite"></p>
+          <div class="upload-progress" id="upload-progress-container" hidden>
+            <progress id="upload-progress" max="100" value="0" aria-label="Progrés de càrrega"></progress>
+            <span id="upload-progress-value" aria-hidden="true">0%</span>
+          </div>
 
           <div class="panel-footer">
             <button class="continue-button" id="continue-button" type="button" disabled>
@@ -1093,6 +1151,9 @@
       const continueButton = document.querySelector("#continue-button");
       const chooseButton = document.querySelector("#choose-button");
       const status = document.querySelector("#status");
+      const uploadProgressContainer = document.querySelector("#upload-progress-container");
+      const uploadProgress = document.querySelector("#upload-progress");
+      const uploadProgressValue = document.querySelector("#upload-progress-value");
       const transferDialog = document.querySelector("#transfer-dialog");
       const folderNameInput = document.querySelector("#folder-name");
       const dialogLink = document.querySelector("#dialog-link");
@@ -1135,6 +1196,7 @@
           copyManual: "No s'ha pogut copiar. Selecciona l'enllaç i copia'l manualment.",
           dialogClose: "Tanca",
           uploading: "Enviant arxius…",
+          uploadProgress: "Progrés de càrrega",
           uploadFailed: "El servidor no ha confirmat l'enviament.",
           storageFull: "No hi ha prou espai lliure a la Raspberry per continuar.",
           apiUnavailable: "No s'ha pogut obtenir resposta de l'API de la Raspberry.",
@@ -1176,6 +1238,7 @@
           copyManual: "No se pudo copiar. Selecciona el enlace y cópialo manualmente.",
           dialogClose: "Cerrar",
           uploading: "Enviando archivos…",
+          uploadProgress: "Progreso de carga",
           uploadFailed: "El servidor no ha confirmado el envío.",
           storageFull: "No hay suficiente espacio libre en la Raspberry para continuar.",
           apiUnavailable: "No se pudo obtener respuesta de la API de la Raspberry.",
@@ -1217,6 +1280,7 @@
           copyManual: "Couldn't copy. Select the link and copy it manually.",
           dialogClose: "Close",
           uploading: "Sending files…",
+          uploadProgress: "Upload progress",
           uploadFailed: "The server didn't confirm the transfer.",
           storageFull: "There isn't enough free space on the Raspberry Pi to continue.",
           apiUnavailable: "No response could be confirmed from the Raspberry Pi API.",
@@ -1334,6 +1398,7 @@
         document.querySelector("#drop-copy").textContent = text.dropCopy;
         chooseButton.textContent = text.choose;
         fileInput.setAttribute("aria-label", text.choose);
+        uploadProgress.setAttribute("aria-label", text.uploadProgress);
         document.querySelector("#continue-label").textContent = text.prepare;
 
         if (shouldTranslateFolderName) folderNameInput.value = text.folderDefault;
@@ -1368,8 +1433,14 @@
         continueButton.disabled = true;
 
         try {
+          uploadProgress.value = 0;
+          uploadProgressValue.textContent = "0%";
+          uploadProgressContainer.hidden = false;
           setStatus("uploading");
-          const completed = await pujarArxius(files, folderName);
+          const completed = await pujarArxius(files, folderName, fetch, (progress) => {
+            uploadProgress.value = progress.percentage;
+            uploadProgressValue.textContent = `${progress.percentage}%`;
+          });
           const shareUrl = new URL(completed.shareUrl);
 
           setStatus(null);
@@ -1394,6 +1465,7 @@
           renderDialog();
           transferDialog.showModal();
         } finally {
+          uploadProgressContainer.hidden = true;
           isUploading = false;
           chooseButton.disabled = false;
           fileInput.disabled = false;

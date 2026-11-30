@@ -31,6 +31,64 @@ test("sends selected files as multipart form data and returns the share link", a
   assert.deepEqual(result, { shareUrl: "https://transfer.tonicamacho.pro/share/example" });
 });
 
+test("reports multipart upload progress", async () => {
+  const previousXhr = globalThis.XMLHttpRequest;
+  const progress = [];
+  const requests = [];
+
+  class MockXMLHttpRequest {
+    upload = {
+      listeners: new Map(),
+      addEventListener: (type, listener) => this.upload.listeners.set(type, listener)
+    };
+    listeners = new Map();
+    status = 201;
+    statusText = "Created";
+    responseText = JSON.stringify({ shareUrl: "https://transfer.tonicamacho.pro/share/progress" });
+    responseType = "";
+
+    addEventListener(type, listener) {
+      this.listeners.set(type, listener);
+    }
+
+    open(method, url) {
+      this.method = method;
+      this.url = url;
+    }
+
+    getResponseHeader() {
+      return "application/json";
+    }
+
+    send(body) {
+      this.body = body;
+      requests.push(this);
+      this.upload.listeners.get("progress")({ lengthComputable: true, loaded: 25, total: 100 });
+      this.listeners.get("load")();
+    }
+  }
+
+  globalThis.XMLHttpRequest = MockXMLHttpRequest;
+  try {
+    const result = await pujarArxius(
+      [new File(["data"], "file.txt")],
+      "Test folder",
+      fetch,
+      (value) => progress.push(value)
+    );
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, "POST");
+    assert.equal(requests[0].url, `${API_BASE_URL}/upload`);
+    assert.ok(requests[0].body instanceof FormData);
+    assert.deepEqual(progress, [{ percentage: 25, uploadedBytes: 25, totalBytes: 100 }]);
+    assert.equal(result.shareUrl, "https://transfer.tonicamacho.pro/share/progress");
+  } finally {
+    if (previousXhr) globalThis.XMLHttpRequest = previousXhr;
+    else delete globalThis.XMLHttpRequest;
+  }
+});
+
 test("surfaces API errors and their status", async () => {
   const fetchRequest = async () => new Response(JSON.stringify({
     error: "Not enough free storage space."

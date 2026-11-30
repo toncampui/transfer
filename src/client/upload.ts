@@ -9,6 +9,12 @@ export interface UploadResponse {
   shareUrl: string;
 }
 
+export interface UploadProgress {
+  percentage: number;
+  uploadedBytes: number;
+  totalBytes: number;
+}
+
 export class UploadError extends Error {
   readonly status: number;
 
@@ -31,7 +37,8 @@ export const API_BASE_URL = getApiBaseUrl();
 export async function pujarArxius(
   arxius: FileList | File[],
   folderName: string,
-  fetchRequest: typeof fetch = fetch
+  fetchRequest: typeof fetch = fetch,
+  onProgress?: (progress: UploadProgress) => void
 ): Promise<UploadResponse> {
   const files = Array.from(arxius);
   if (files.length === 0) throw new Error("Cal seleccionar almenys un arxiu.");
@@ -40,10 +47,10 @@ export async function pujarArxius(
   if (folderName) formData.append("folderName", folderName);
   for (const file of files) formData.append("files", file);
 
-  const response = await fetchRequest(`${API_BASE_URL}/upload`, {
-    method: "POST",
-    body: formData
-  });
+  const url = `${API_BASE_URL}/upload`;
+  const response = typeof XMLHttpRequest === "undefined"
+    ? await fetchRequest(url, { method: "POST", body: formData })
+    : await sendMultipartWithProgress(url, formData, onProgress);
   if (!response.ok) throw await createApiError(response);
 
   const result: unknown = await response.json().catch(() => ({}));
@@ -54,6 +61,48 @@ export async function pujarArxius(
     throw new Error("El servidor no ha confirmat l'enllaç de la carpeta.");
   }
   return result;
+}
+
+function sendMultipartWithProgress(
+  url: string,
+  formData: FormData,
+  onProgress?: (progress: UploadProgress) => void
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url);
+    request.responseType = "text";
+    request.upload.addEventListener("progress", (event) => {
+      if (!event.lengthComputable || event.total === 0) return;
+      onProgress?.({
+        percentage: Math.min(100, Math.floor((event.loaded / event.total) * 100)),
+        uploadedBytes: event.loaded,
+        totalBytes: event.total
+      });
+    });
+    request.addEventListener("load", () => {
+      if (request.status === 0) {
+        reject(new TypeError("Network request failed."));
+        return;
+      }
+
+      const body = [204, 205, 304].includes(request.status) ? null : request.responseText;
+      const contentType = request.getResponseHeader("Content-Type");
+      const responseOptions: ResponseInit = {
+        status: request.status,
+        statusText: request.statusText,
+        ...(contentType ? { headers: { "Content-Type": contentType } } : {})
+      };
+      try {
+        resolve(new Response(body, responseOptions));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.addEventListener("error", () => reject(new TypeError("Network request failed.")));
+    request.addEventListener("abort", () => reject(new TypeError("Upload was aborted.")));
+    request.send(formData);
+  });
 }
 
 async function createApiError(response: Response): Promise<UploadError> {

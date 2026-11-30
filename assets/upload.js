@@ -13,7 +13,7 @@ function getApiBaseUrl() {
     return (configured || "https://api.transfer.tonicamacho.pro").replace(/\/+$/, "");
 }
 export const API_BASE_URL = getApiBaseUrl();
-export async function pujarArxius(arxius, folderName, fetchRequest = fetch) {
+export async function pujarArxius(arxius, folderName, fetchRequest = fetch, onProgress) {
     const files = Array.from(arxius);
     if (files.length === 0)
         throw new Error("Cal seleccionar almenys un arxiu.");
@@ -22,10 +22,10 @@ export async function pujarArxius(arxius, folderName, fetchRequest = fetch) {
         formData.append("folderName", folderName);
     for (const file of files)
         formData.append("files", file);
-    const response = await fetchRequest(`${API_BASE_URL}/upload`, {
-        method: "POST",
-        body: formData
-    });
+    const url = `${API_BASE_URL}/upload`;
+    const response = typeof XMLHttpRequest === "undefined"
+        ? await fetchRequest(url, { method: "POST", body: formData })
+        : await sendMultipartWithProgress(url, formData, onProgress);
     if (!response.ok)
         throw await createApiError(response);
     const result = await response.json().catch(() => ({}));
@@ -36,6 +36,44 @@ export async function pujarArxius(arxius, folderName, fetchRequest = fetch) {
         throw new Error("El servidor no ha confirmat l'enllaç de la carpeta.");
     }
     return result;
+}
+function sendMultipartWithProgress(url, formData, onProgress) {
+    return new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", url);
+        request.responseType = "text";
+        request.upload.addEventListener("progress", (event) => {
+            if (!event.lengthComputable || event.total === 0)
+                return;
+            onProgress?.({
+                percentage: Math.min(100, Math.floor((event.loaded / event.total) * 100)),
+                uploadedBytes: event.loaded,
+                totalBytes: event.total
+            });
+        });
+        request.addEventListener("load", () => {
+            if (request.status === 0) {
+                reject(new TypeError("Network request failed."));
+                return;
+            }
+            const body = [204, 205, 304].includes(request.status) ? null : request.responseText;
+            const contentType = request.getResponseHeader("Content-Type");
+            const responseOptions = {
+                status: request.status,
+                statusText: request.statusText,
+                ...(contentType ? { headers: { "Content-Type": contentType } } : {})
+            };
+            try {
+                resolve(new Response(body, responseOptions));
+            }
+            catch (error) {
+                reject(error);
+            }
+        });
+        request.addEventListener("error", () => reject(new TypeError("Network request failed.")));
+        request.addEventListener("abort", () => reject(new TypeError("Upload was aborted.")));
+        request.send(formData);
+    });
 }
 async function createApiError(response) {
     const responseText = await response.text();
