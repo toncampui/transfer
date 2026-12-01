@@ -320,6 +320,10 @@
         display: none;
       }
 
+      .file-list.has-many-files .file-row {
+        padding-block: 14px;
+      }
+
       .file-row {
         position: relative;
         isolation: isolate;
@@ -1709,6 +1713,7 @@
       function renderFiles() {
         fileList.replaceChildren();
         const files = [...selectedFiles.values()];
+        fileList.classList.toggle("has-many-files", files.length >= 6);
         const totalSize = files.reduce((total, file) => total + file.size, 0);
 
         files.forEach((file) => {
